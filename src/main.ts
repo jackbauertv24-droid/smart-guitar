@@ -1,8 +1,8 @@
 import './style.css'
 
+import { type Vibration, drawNeck, drawPad, loadTextures, padIsVibrating } from './art'
 import { GuitarAudio } from './audio'
 import {
-  CHART_FRETS,
   CHORDS,
   MAX_CAPO,
   STRING_COUNT,
@@ -20,19 +20,18 @@ import { crossedStrings, zoneAt, zoneWithHysteresis } from './strum'
 declare const __BUILD__: string
 
 const STRUM_INTERVAL_MS = 640
+const SWEEP_SPREAD_S = 0.012
+const ZONE_MARGIN_PX = 6
 
 const SPEAKER = '<path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor" stroke="none"/>'
 const ICON_SOUND = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">${SPEAKER}<path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/></svg>`
 const ICON_MUTED = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">${SPEAKER}<path d="M16 9l5 6M21 9l-5 6"/></svg>`
-const SWEEP_SPREAD_S = 0.012
-const ZONE_MARGIN_PX = 6
 
 // ---------------------------------------------------------------- state
 
 const state = {
   chordId: CHORDS[0].id,
   capo: 0,
-  chartOpen: false,
   /** Chord buttons currently held, by pointer id; the latest press wins. */
   holds: new Map<number, string>(),
 }
@@ -40,6 +39,7 @@ const state = {
 const audio = new GuitarAudio()
 const holding = () => state.holds.size > 0
 const currentChord = () => chordById(state.chordId)
+const vibrations: (Vibration | null)[] = Array(STRING_COUNT).fill(null)
 
 // ---------------------------------------------------------------- dom helpers
 
@@ -60,28 +60,24 @@ function el<K extends keyof HTMLElementTagNameMap>(
 const $ = <T extends Element>(selector: string, root: ParentNode = document) =>
   root.querySelector(selector) as T
 
-/** Restart a one-shot CSS animation on an element. */
-function flash(node: Element, className: string): void {
-  node.classList.remove(className)
-  void (node as HTMLElement).offsetWidth
-  node.classList.add(className)
-}
-
 // ---------------------------------------------------------------- layout
 
 const app = $<HTMLDivElement>('#app')
+
+const neckCanvas = el('canvas', { class: 'neck', id: 'neck', role: 'img' })
+const padCanvas = el('canvas', {
+  class: 'pad',
+  id: 'pad',
+  role: 'group',
+  'aria-label': 'Six strings: tap one or swipe across them',
+})
 
 app.append(
   el(
     'header',
     { class: 'topbar' },
     el('div', { class: 'brand' }, el('strong', {}, 'Smart Guitar'), el('span', {}, 'Standard tuning · E A D G B E')),
-    el(
-      'div',
-      { class: 'topbar-actions' },
-      el('button', { type: 'button', class: 'pill', id: 'chart-toggle', 'aria-expanded': 'false' }, 'Chart'),
-      el('button', { type: 'button', class: 'icon-btn', id: 'mute', 'aria-pressed': 'false', 'aria-label': 'Mute' }),
-    ),
+    el('button', { type: 'button', class: 'icon-btn', id: 'mute', 'aria-pressed': 'false', 'aria-label': 'Mute' }),
   ),
   el(
     'section',
@@ -89,7 +85,13 @@ app.append(
     el(
       'div',
       { class: 'now-text' },
-      el('div', { class: 'now-name' }, el('span', { id: 'chord-name' }), el('span', { id: 'chord-long' })),
+      el(
+        'div',
+        { class: 'now-name' },
+        el('span', { id: 'chord-name' }),
+        el('span', { id: 'chord-long' }),
+        el('span', { id: 'chord-tab' }),
+      ),
       el('p', { id: 'hint' }),
     ),
     el(
@@ -100,17 +102,22 @@ app.append(
       el('button', { type: 'button', id: 'capo-up', 'aria-label': 'Capo up' }, '+'),
     ),
   ),
-  el('section', { class: 'chords', id: 'chords', 'aria-label': 'Chords: hold to strum' }),
+  el(
+    'section',
+    { class: 'play' },
+    el('div', { class: 'neck-wrap' }, neckCanvas),
+    el('div', { class: 'chords', id: 'chords', role: 'group', 'aria-label': 'Chords: hold to strum' }),
+  ),
   el(
     'section',
     { class: 'pad-wrap' },
-    el('div', { class: 'pad-head' }, el('span', {}, 'Strings'), el('span', {}, 'Tap or swipe across')),
-    el('div', { class: 'pad', id: 'pad', role: 'group', 'aria-label': 'Six strings: tap one or swipe across them' }),
+    el('div', { class: 'pad-labels', id: 'pad-names' }),
+    padCanvas,
+    el('div', { class: 'pad-labels', id: 'pad-notes' }),
   ),
   el('footer', { class: 'build' }, __BUILD__),
 )
 
-// Chord buttons
 const chordGrid = $<HTMLElement>('#chords')
 for (const c of CHORDS) {
   chordGrid.append(
@@ -123,38 +130,12 @@ for (const c of CHORDS) {
   )
 }
 
-// Strings
-const pad = $<HTMLElement>('#pad')
+const padNames = $<HTMLElement>('#pad-names')
+const padNotes = $<HTMLElement>('#pad-notes')
 for (let s = 0; s < STRING_COUNT; s += 1) {
-  pad.append(
-    el(
-      'div',
-      { class: 'string', 'data-string': String(s) },
-      el('span', { class: 'string-label' }, STRING_LABELS[s]),
-      el('span', { class: 'string-line' }, el('span', { class: 'string-glow' })),
-      el('span', { class: 'string-note' }),
-    ),
-  )
-  ;(pad.lastElementChild as HTMLElement).style.setProperty('--gauge', `${[3, 2.5, 2, 1.6, 1.3, 1][s]}px`)
+  padNames.append(el('span', {}, STRING_LABELS[s]))
+  padNotes.append(el('span'))
 }
-
-// Fingering chart overlay
-const chartOverlay = el(
-  'div',
-  { class: 'overlay', id: 'chart', hidden: '' },
-  el(
-    'div',
-    { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'chart-title' },
-    el(
-      'div',
-      { class: 'sheet-head' },
-      el('div', {}, el('p', { id: 'chart-sub' }), el('h2', { id: 'chart-title' })),
-      el('button', { type: 'button', class: 'icon-btn', id: 'chart-close', 'aria-label': 'Close chart' }, '×'),
-    ),
-    el('div', { class: 'diagram', id: 'diagram' }),
-  ),
-)
-app.append(chartOverlay)
 
 // Tap-to-start screen (audio needs a gesture before it may play)
 const startOverlay = el(
@@ -173,6 +154,7 @@ function render(): void {
 
   $('#chord-name').textContent = chordName(c, capo)
   $('#chord-long').textContent = chordLongName(c, capo)
+  $('#chord-tab').textContent = tabText(c)
   $('#hint').textContent = holding()
     ? 'Strumming · release to stop'
     : capo > 0
@@ -192,11 +174,10 @@ function render(): void {
     btn.setAttribute('aria-label', `${chordLongName(shape, capo)}, hold to strum`)
   }
 
-  pad.querySelectorAll<HTMLElement>('.string').forEach((node, s) => {
+  padNotes.querySelectorAll('span').forEach((node, s) => {
     const midi = stringMidi(c, s, capo)
+    node.textContent = midi === null ? '×' : midiToNote(midi)
     node.classList.toggle('muted', midi === null)
-    node.classList.toggle('fretted', (c.frets[s] ?? 0) > 0)
-    $('.string-note', node).textContent = midi === null ? '×' : midiToNote(midi)
   })
 
   const muteBtn = $<HTMLButtonElement>('#mute')
@@ -204,41 +185,31 @@ function render(): void {
   muteBtn.setAttribute('aria-pressed', String(audio.isMuted))
   muteBtn.setAttribute('aria-label', audio.isMuted ? 'Unmute' : 'Mute')
 
-  const toggle = $<HTMLButtonElement>('#chart-toggle')
-  toggle.classList.toggle('on', state.chartOpen)
-  toggle.setAttribute('aria-expanded', String(state.chartOpen))
-  chartOverlay.hidden = !state.chartOpen
-  if (state.chartOpen) renderChart()
+  neckCanvas.setAttribute('aria-label', `Fingering for ${chordLongName(c, capo)}: ${tabText(c)}`)
+  drawNeck(neckCanvas, { chord: c, capo, holding: holding() })
+  requestPadFrame()
 }
 
-function renderChart(): void {
-  const c = currentChord()
-  $('#chart-title').textContent = chordLongName(c, state.capo)
-  $('#chart-sub').textContent =
-    state.capo > 0 ? `Capo ${state.capo} · ${c.id} shape · ${tabText(c)}` : `Fingering · ${tabText(c)}`
+// ---------------------------------------------------------------- pad animation
 
-  const diagram = $<HTMLElement>('#diagram')
-  diagram.replaceChildren()
-  diagram.classList.toggle('is-holding', holding())
-  for (let s = 0; s < STRING_COUNT; s += 1) {
-    const fret = c.frets[s]
-    const col = el(
-      'div',
-      { class: 'd-string' },
-      el('span', { class: 'd-label' }, STRING_LABELS[s]),
-      el('span', { class: 'd-open' }, fret === null ? '×' : fret === 0 ? '○' : ''),
-    )
-    col.style.setProperty('--gauge', `${[3, 2.5, 2, 1.6, 1.3, 1][s]}px`)
-    if (fret === null) col.classList.add('muted')
-    for (let row = 1; row <= CHART_FRETS; row += 1) {
-      const cell = el('div', { class: 'd-cell' })
-      if (s === 0) cell.append(el('span', { class: 'd-fretno' }, String(row)))
-      if (fret === row) cell.append(el('span', { class: 'd-dot' }, String(c.fingers[s] ?? '')))
-      col.append(cell)
-    }
-    diagram.append(col)
-  }
+let padFrame = 0
+
+function requestPadFrame(): void {
+  if (!padFrame) padFrame = requestAnimationFrame(paintPad)
 }
+
+function paintPad(now: number): void {
+  padFrame = 0
+  drawPad(padCanvas, currentChord(), vibrations, now)
+  if (padIsVibrating(vibrations, now)) requestPadFrame()
+}
+
+function vibrate(s: number, strength: number, delaySeconds = 0): void {
+  vibrations[s] = { start: performance.now() + delaySeconds * 1000, strength }
+  requestPadFrame()
+}
+
+new ResizeObserver(() => render()).observe(app)
 
 // ---------------------------------------------------------------- hold-to-strum
 
@@ -246,8 +217,15 @@ let strumTimer: number | null = null
 let strumUp = false
 
 function strumNow(direction: 'down' | 'up'): void {
-  audio.strum(chordMidis(currentChord(), state.capo), direction)
-  pad.querySelectorAll('.string:not(.muted) .string-glow').forEach((g) => flash(g, 'pluck'))
+  const c = currentChord()
+  audio.strum(chordMidis(c, state.capo), direction)
+  const order = direction === 'down' ? [0, 1, 2, 3, 4, 5] : [5, 4, 3, 2, 1, 0]
+  let i = 0
+  for (const s of order) {
+    if (c.frets[s] === null) continue
+    vibrate(s, direction === 'down' ? 1 : 0.85, i * 0.026)
+    i += 1
+  }
 }
 
 function restartStrumLoop(): void {
@@ -317,26 +295,25 @@ document.addEventListener('visibilitychange', () => {
 const padFingers = new Map<number, number>()
 
 function pluckString(s: number, delay = 0): void {
-  const node = pad.children[s]
-  if (node) flash($('.string-glow', node), 'pluck')
+  vibrate(s, 0.9, delay)
   const midi = stringMidi(currentChord(), s, state.capo)
   if (midi !== null) audio.pluck(midi, 0.82, delay)
 }
 
-pad.addEventListener('pointerdown', (event) => {
+padCanvas.addEventListener('pointerdown', (event) => {
   event.preventDefault()
-  const rect = pad.getBoundingClientRect()
+  const rect = padCanvas.getBoundingClientRect()
   const zone = zoneAt(event.clientX, rect.left, rect.width, STRING_COUNT)
   if (zone < 0 || zone >= STRING_COUNT) return
-  pad.setPointerCapture(event.pointerId)
+  padCanvas.setPointerCapture(event.pointerId)
   padFingers.set(event.pointerId, zone)
   pluckString(zone)
 })
 
-pad.addEventListener('pointermove', (event) => {
+padCanvas.addEventListener('pointermove', (event) => {
   const current = padFingers.get(event.pointerId)
   if (current === undefined) return
-  const rect = pad.getBoundingClientRect()
+  const rect = padCanvas.getBoundingClientRect()
   // Coalesced events keep fast swipes from skipping over a string.
   const samples = event.getCoalescedEvents?.() ?? []
   let zone = current
@@ -353,9 +330,9 @@ pad.addEventListener('pointermove', (event) => {
 })
 
 for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) {
-  pad.addEventListener(type, (event) => padFingers.delete(event.pointerId))
+  padCanvas.addEventListener(type, (event) => padFingers.delete(event.pointerId))
 }
-pad.addEventListener('contextmenu', (event) => event.preventDefault())
+padCanvas.addEventListener('contextmenu', (event) => event.preventDefault())
 
 // ---------------------------------------------------------------- controls
 
@@ -370,26 +347,6 @@ $('#capo-up').addEventListener('click', () => {
 $('#mute').addEventListener('click', () => {
   audio.setMuted(!audio.isMuted)
   render()
-})
-$('#chart-toggle').addEventListener('click', () => {
-  state.chartOpen = !state.chartOpen
-  render()
-})
-$('#chart-close').addEventListener('click', () => {
-  state.chartOpen = false
-  render()
-})
-chartOverlay.addEventListener('click', (event) => {
-  if (event.target === chartOverlay) {
-    state.chartOpen = false
-    render()
-  }
-})
-document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape' && state.chartOpen) {
-    state.chartOpen = false
-    render()
-  }
 })
 
 // ---------------------------------------------------------------- audio unlock
@@ -415,3 +372,6 @@ if (audio.init()) {
 }
 
 render()
+loadTextures()
+  .then(render)
+  .catch((err) => console.error('texture load failed', err))

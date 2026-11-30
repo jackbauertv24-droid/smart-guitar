@@ -1,9 +1,11 @@
-/* M1: plain, functional styling. The instrument look (real textures) comes in M3. */
+/*
+ * UI chrome only. The instrument itself (fretboard, nut, frets, strings,
+ * top) is drawn on canvases from photo textures in src/art.ts.
+ */
 
 :root {
   --bg: #16120f;
   --panel: #221c17;
-  --panel-2: #2b241e;
   --line: #3a3129;
   --text: #f1e9df;
   --muted: #a3968a;
@@ -11,8 +13,7 @@
   --accent-ink: #1b140c;
   --radius: 10px;
   color-scheme: dark;
-  font-family:
-    system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 }
 
 * {
@@ -55,6 +56,10 @@ button:focus-visible {
   display: none !important;
 }
 
+canvas {
+  display: block;
+}
+
 #app {
   position: relative;
   display: flex;
@@ -63,7 +68,7 @@ button:focus-visible {
   height: 100dvh;
   max-width: 640px;
   margin: 0 auto;
-  padding: calc(env(safe-area-inset-top) + 8px) 14px calc(env(safe-area-inset-bottom) + 6px);
+  padding: calc(env(safe-area-inset-top) + 8px) 14px calc(env(safe-area-inset-bottom) + 12px);
 }
 
 /* top bar */
@@ -83,7 +88,7 @@ button:focus-visible {
 
 .brand strong {
   font-size: 17px;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.02em;
 }
 
 .brand span {
@@ -91,30 +96,11 @@ button:focus-visible {
   color: var(--muted);
 }
 
-.topbar-actions {
-  display: flex;
-  gap: 8px;
-}
-
-.pill {
-  height: 44px;
-  padding: 0 16px;
-  font-size: 14px;
-}
-
-.pill.on {
-  background: var(--accent);
-  color: var(--accent-ink);
-  border-color: var(--accent);
-}
-
 .icon-btn {
   width: 44px;
   height: 44px;
   display: grid;
   place-items: center;
-  font-size: 22px;
-  line-height: 1;
 }
 
 /* current chord + capo */
@@ -126,10 +112,15 @@ button:focus-visible {
   gap: 8px;
 }
 
+.now-text {
+  min-width: 0;
+}
+
 .now-name {
   display: flex;
   align-items: baseline;
   gap: 8px;
+  white-space: nowrap;
 }
 
 #chord-name {
@@ -140,6 +131,12 @@ button:focus-visible {
 
 #chord-long {
   font-size: 13px;
+  color: var(--muted);
+}
+
+#chord-tab {
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+  font-size: 12px;
   color: var(--muted);
 }
 
@@ -154,6 +151,7 @@ button:focus-visible {
 }
 
 .capo {
+  flex: none;
   display: flex;
   align-items: center;
   border: 1px solid var(--line);
@@ -181,11 +179,28 @@ button:focus-visible {
   color: var(--muted);
 }
 
-/* chord grid */
+/* neck + chords */
+
+.play {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 10px;
+}
+
+.neck-wrap {
+  flex: 0 0 42%;
+  min-width: 0;
+}
+
+.neck {
+  width: 100%;
+  height: 100%;
+}
 
 .chords {
   flex: 1;
-  min-height: 0;
+  min-width: 0;
   display: grid;
   grid-template-columns: 1fr 1fr;
   grid-template-rows: repeat(5, 1fr);
@@ -199,19 +214,20 @@ button:focus-visible {
   align-items: center;
   justify-content: center;
   gap: 2px;
+  padding: 0 2px;
   touch-action: none;
   transition: background-color 80ms, border-color 80ms;
 }
 
 .chord-name {
-  font-size: 26px;
+  font-size: 24px;
   font-weight: 700;
   line-height: 1.1;
 }
 
 .chord-tab {
   font-family: ui-monospace, 'SF Mono', Menlo, monospace;
-  font-size: 12px;
+  font-size: 11px;
   color: var(--muted);
 }
 
@@ -225,230 +241,55 @@ button:focus-visible {
   color: rgb(27 20 12 / 0.7);
 }
 
-/* string pad */
+/* strumming pad */
 
 .pad-wrap {
   flex: none;
-  height: 136px;
+  height: 160px;
   display: flex;
   flex-direction: column;
   border: 1px solid var(--line);
   border-radius: var(--radius);
+  overflow: hidden;
   background: var(--panel);
-  padding: 6px 8px 4px;
-}
-
-.pad-head {
-  display: flex;
-  justify-content: space-between;
-  font-size: 12px;
-  color: var(--muted);
-  padding-bottom: 4px;
 }
 
 .pad {
   flex: 1;
   min-height: 0;
-  display: flex;
+  width: 100%;
   touch-action: none;
 }
 
-.string {
-  flex: 1;
+.pad-labels {
   display: flex;
-  flex-direction: column;
+  height: 20px;
   align-items: center;
-  border-left: 1px solid rgb(58 49 41 / 0.5);
 }
 
-.string:first-child {
-  border-left: 0;
-}
-
-.string-label,
-.string-note {
+.pad-labels span {
+  flex: 1;
+  text-align: center;
   font-size: 11px;
-  line-height: 1.3;
   color: var(--muted);
 }
 
-.string-line {
-  position: relative;
-  flex: 1;
-  width: var(--gauge);
-  border-radius: 99px;
-  background: #8d8073;
-}
-
-.string.fretted .string-line {
-  background: #c9a57a;
-}
-
-.string.muted .string-line {
-  background: var(--line);
-}
-
-.string.muted .string-note {
+.pad-labels span.muted {
   opacity: 0.45;
-}
-
-.string-glow {
-  position: absolute;
-  inset: 0 -1px;
-  border-radius: 99px;
-  background: var(--accent);
-  opacity: 0;
-}
-
-.string-glow.pluck {
-  animation: pluck 480ms ease-out forwards;
-}
-
-@keyframes pluck {
-  from {
-    opacity: 1;
-    box-shadow: 0 0 8px var(--accent);
-  }
-  to {
-    opacity: 0;
-    box-shadow: 0 0 0 transparent;
-  }
 }
 
 /* build stamp */
 
 .build {
   position: absolute;
-  right: 6px;
+  right: 14px;
   bottom: calc(env(safe-area-inset-bottom) + 1px);
   font-size: 9px;
   color: rgb(163 150 138 / 0.5);
   pointer-events: none;
 }
 
-/* overlays */
-
-.overlay {
-  position: absolute;
-  inset: 0;
-  z-index: 10;
-  display: grid;
-  place-items: center;
-  padding: 16px;
-  background: rgb(10 8 6 / 0.78);
-}
-
-.sheet {
-  width: 100%;
-  max-width: 420px;
-  height: min(440px, 76dvh);
-  display: flex;
-  flex-direction: column;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--panel);
-  padding: 10px 12px 14px;
-}
-
-.sheet-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-#chart-sub {
-  margin: 0;
-  font-size: 12px;
-  color: var(--muted);
-}
-
-#chart-title {
-  margin: 2px 0 0;
-  font-size: 18px;
-}
-
-.diagram {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  padding: 8px 4px 0 22px;
-}
-
-.d-string {
-  position: relative;
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-}
-
-.d-string::before {
-  content: '';
-  position: absolute;
-  left: 50%;
-  top: 42px;
-  bottom: 0;
-  width: var(--gauge);
-  transform: translateX(-50%);
-  background: #8d8073;
-  border-radius: 99px;
-}
-
-.d-string.muted::before {
-  background: var(--line);
-}
-
-.d-label,
-.d-open {
-  height: 20px;
-  text-align: center;
-  font-size: 12px;
-  color: var(--muted);
-}
-
-.d-open {
-  color: var(--accent);
-  font-size: 14px;
-}
-
-.d-string.muted .d-open {
-  color: var(--muted);
-}
-
-.d-cell {
-  position: relative;
-  flex: 1;
-  display: grid;
-  place-items: center;
-  border-top: 1px solid var(--line);
-}
-
-.d-string:first-child .d-cell:first-of-type,
-.d-cell:nth-child(3) {
-  border-top: 3px solid var(--muted);
-}
-
-.d-fretno {
-  position: absolute;
-  left: -18px;
-  font-size: 11px;
-  color: var(--muted);
-}
-
-.d-dot {
-  position: relative;
-  z-index: 1;
-  width: 28px;
-  height: 28px;
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-  background: var(--accent);
-  color: var(--accent-ink);
-  font-size: 13px;
-  font-weight: 700;
-}
+/* tap-to-start */
 
 .start {
   position: absolute;
@@ -472,4 +313,6 @@ button:focus-visible {
 .start span {
   font-size: 13px;
   color: var(--muted);
+  padding: 0 24px;
+  text-align: center;
 }
