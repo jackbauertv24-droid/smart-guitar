@@ -57,3 +57,32 @@ export function voiceTone(velocity: number): VoiceTone {
   const t = Math.max(0, (v - 0.3) / (BRIGHT_VELOCITY - 0.3))
   return { level, cutoff: DARKEST_CUTOFF * (BRIGHT_CUTOFF / DARKEST_CUTOFF) ** t }
 }
+
+/*
+ * Palm mute: the picking hand rests on the strings at the bridge, so notes
+ * are short, darker and a little quieter, and ringing strings are damped.
+ */
+export const PALM = {
+  /** Notes hold their level this long before the mute pulls them down (s). */
+  attack: 0.02,
+  /** Decay time constant of a muted note (s): ~5 τ ≈ 0.35 s to silence. */
+  tau: 0.07,
+  /** A muted note is stopped for good after this long (s). */
+  length: 0.6,
+  /** Time constant for damping strings already ringing when the mute goes on (s). */
+  dampTau: 0.03,
+} as const
+
+/** Tone of a palm-muted pluck: 15% quieter and capped at 700–1400 Hz. */
+export function palmTone(velocity: number): VoiceTone {
+  const v = Math.min(1, Math.max(0, velocity))
+  const t = voiceTone(v)
+  return { level: t.level * 0.85, cutoff: Math.min(t.cutoff, 700 + 700 * v) }
+}
+
+/** Level of a palm-muted note started at `start` (peak `level`) at time `t`. */
+export function palmLevelAt(level: number, start: number, t: number): number {
+  const held = start + PALM.attack
+  if (t <= held) return level
+  return level * Math.exp(-(t - held) / PALM.tau)
+}

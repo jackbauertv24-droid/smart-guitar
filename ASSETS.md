@@ -5,8 +5,8 @@ rotated so wood grain runs along the strings, and re-encoded as WebP.
 
 | File | Used for | Source |
 | --- | --- | --- |
-| `public/textures/fretboard.webp` | Fretboard | Poly Haven – [Dark Wood](https://polyhaven.com/a/dark_wood) |
-| `public/textures/top.webp` | Strumming area (top) and nut | Poly Haven – [White Maple Veneer](https://polyhaven.com/a/white_maple_veneer) |
+| `public/textures/fretboard.webp` | Fretboard, palm-mute bridge | Poly Haven – [Dark Wood](https://polyhaven.com/a/dark_wood) |
+| `public/textures/top.webp` | Strumming area (top), nut, bridge saddle | Poly Haven – [White Maple Veneer](https://polyhaven.com/a/white_maple_veneer) |
 | `public/textures/steel.webp` | Fret wires, plain strings (B, high E) | ambientCG – [Metal 009](https://ambientcg.com/view?id=Metal009) |
 | `public/textures/bronze.webp` | Wound strings (E A D G) | ambientCG – [Metal 035](https://ambientcg.com/view?id=Metal035) |
 

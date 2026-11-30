@@ -32,6 +32,10 @@ yourself.
 - **Swipe dynamics** – how fast you swipe sets how loud and bright the strings
   are and how tightly they follow each other: a slow swipe is soft and dark, a
   quick flick is loud and bright. Can be switched off in Settings (⚙).
+- **Palm mute** – a rosewood bridge strip under the strings. Hold it (with
+  another finger, or while auto strum plays) and everything you play is short,
+  dark and muted; strings already ringing are damped. Settings: **Hold**
+  (mute while touched), **Toggle** (tap on/off) or **Off** (strip hidden).
 - **One note per string**, like a real guitar: plucking a string again cuts
   off what it was still ringing, and strings a chord mutes (×) are damped when
   you strum or touch them, so changing chords never leaves stray notes.

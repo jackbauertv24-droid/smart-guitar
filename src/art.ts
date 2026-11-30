@@ -5,7 +5,7 @@
  */
 
 import { CHART_FRETS, STRING_COUNT, type Chord } from './chords'
-import { NECK_GAUGE, PAD_GAUGE, dotCenter, isWound, neckLayout, padStringX } from './geometry'
+import { NECK_GAUGE, PAD_GAUGE, dotCenter, isWound, neckLayout, padStringX, padStringsBottom } from './geometry'
 
 const TEXTURES = {
   fretboard: 'textures/fretboard.webp',
@@ -151,14 +151,43 @@ export function padIsVibrating(v: (Vibration | null)[], now: number): boolean {
   return v.some((x) => x !== null && now - x.start < VIBRATE_MS)
 }
 
-export function drawPad(canvas: HTMLCanvasElement, chord: Chord, vib: (Vibration | null)[], now: number): void {
+export interface BridgeState {
+  /** Draw the palm-mute bridge strip at the bottom. */
+  show: boolean
+  /** Palm mute is engaged. */
+  muted: boolean
+  /** Label shown on the bridge while not muted (depends on hold/toggle mode). */
+  hint: string
+}
+
+export function drawPad(
+  canvas: HTMLCanvasElement,
+  chord: Chord,
+  vib: (Vibration | null)[],
+  now: number,
+  bridge: BridgeState = { show: false, muted: false, hint: '' },
+): void {
   const { w, h, g } = fitCanvas(canvas)
   g.clearRect(0, 0, w, h)
   if (!texturesReady() || w === 0 || h === 0) return
+  const bottom = padStringsBottom(h, bridge.show)
 
   // Spruce-like top
   g.fillStyle = pattern(g, 'top', 0.55)
   g.fillRect(0, 0, w, h)
+
+  if (bridge.show) {
+    // Rosewood bridge with a pale saddle the strings rest on.
+    g.fillStyle = pattern(g, 'fretboard', 0.42)
+    g.fillRect(0, bottom, w, h - bottom)
+    g.fillStyle = pattern(g, 'top', 0.3)
+    g.fillRect(0, bottom + 3, w, 3)
+    g.textAlign = 'center'
+    g.textBaseline = 'middle'
+    g.font = '600 11px system-ui, sans-serif'
+    g.fillStyle = bridge.muted ? ACCENT : MUTED_TEXT
+    g.fillText(bridge.muted ? 'PALM MUTED' : bridge.hint, w / 2, bottom + (h - bottom) / 2 + 3)
+  }
 
   const xs = padStringX(w)
   for (let i = 0; i < STRING_COUNT; i += 1) {
@@ -179,7 +208,8 @@ export function drawPad(canvas: HTMLCanvasElement, chord: Chord, vib: (Vibration
     g.beginPath()
     g.moveTo(xs[i], 0)
     // Quadratic through the midpoint: peak displacement d at mid-height.
-    g.quadraticCurveTo(xs[i] + 2 * d, h / 2, xs[i], h)
+    const end = bridge.show ? bottom + 4 : h
+    g.quadraticCurveTo(xs[i] + 2 * d, end / 2, xs[i], end)
     g.stroke()
   }
   g.globalAlpha = 1

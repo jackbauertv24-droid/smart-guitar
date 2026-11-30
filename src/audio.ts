@@ -8,7 +8,17 @@
  */
 
 import { PLUCK_SECONDS, midiToFrequency, renderPluck } from './pluck'
-import { BRIGHT_CUTOFF, CHOKE_TAIL, CHOKE_TAU, type VoiceTimes, chokePlan, voiceTone } from './voices'
+import {
+  BRIGHT_CUTOFF,
+  CHOKE_TAIL,
+  CHOKE_TAU,
+  PALM,
+  type VoiceTimes,
+  chokePlan,
+  palmLevelAt,
+  palmTone,
+  voiceTone,
+} from './voices'
 
 const MAX_CACHED = 48
 
@@ -19,6 +29,8 @@ interface Voice extends VoiceTimes {
   gain: GainNode
   /** Gain the voice was started at (to undo a scheduled choke). */
   level: number
+  /** Played with the palm mute on: short decay envelope. */
+  palm: boolean
 }
 
 /** Something booked ahead that cancelAfter() may take back. */
@@ -38,6 +50,7 @@ export class GuitarAudio {
   private voices: (Voice | null)[] = []
   /** Undo steps for strums booked ahead, in booking order. */
   private bookings: Booking[] = []
+  private palmMuted = false
 
   /**
    * Creates the audio graph if possible. Returns false when Web Audio is
@@ -194,6 +207,38 @@ export class GuitarAudio {
     this.bookings = keep.filter((b) => b.at > horizon)
   }
 
+  get isPalmMuted(): boolean {
+    return this.palmMuted
+  }
+
+  /**
+   * Palm mute on/off. Turning it on damps every string still ringing (a soft
+   * thud, not a click); notes played while it is on are short and dark.
+   */
+  setPalmMute(on: boolean): void {
+    if (on === this.palmMuted) return
+    this.palmMuted = on
+    if (!on || !this.ctx) return
+    const now = this.ctx.currentTime
+    this.voices.forEach((v, string) => {
+      if (!v || v.stop <= now) return
+      if (v.start >= now) {
+        v.source.stop(0)
+      } else {
+        v.gain.gain.cancelScheduledValues(now)
+        v.gain.gain.setValueAtTime(this.levelAt(v, now), now)
+        v.gain.gain.setTargetAtTime(0, now, PALM.dampTau)
+        v.source.stop(now + PALM.dampTau * 8)
+      }
+      this.voices[string] = null
+    })
+  }
+
+  /** Where a voice's level is at time t, following its own envelope. */
+  private levelAt(v: Voice, t: number): number {
+    return v.palm ? palmLevelAt(v.level, v.start, t) : v.level
+  }
+
   private play(string: number, midi: number, velocity: number, when: number, bookedAt: number | null): void {
     if (this.muted || !this.running || !this.ctx || !this.input) return
     const ctx = this.ctx
@@ -204,9 +249,11 @@ export class GuitarAudio {
     source.buffer = buffer
     source.playbackRate.value = rate
     const gain = ctx.createGain()
-    const tone = voiceTone(velocity)
+    const palm = this.palmMuted
+    const tone = palm ? palmTone(velocity) : voiceTone(velocity)
     const level = tone.level
     gain.gain.value = level
+    if (palm) gain.gain.setTargetAtTime(0, when + PALM.attack, PALM.tau)
     // Soft plucks pass through a low-pass (darker); full-strength ones skip it, unchanged.
     let filter: BiquadFilterNode | null = null
     if (tone.cutoff < BRIGHT_CUTOFF) {
@@ -219,8 +266,8 @@ export class GuitarAudio {
       source.connect(gain)
     }
     gain.connect(this.input)
-    const stop = when + PLUCK_SECONDS / rate + 0.05
-    const voice: Voice = { source, gain, level, start: when, stop }
+    const stop = palm ? when + PALM.length : when + PLUCK_SECONDS / rate + 0.05
+    const voice: Voice = { source, gain, level, palm, start: when, stop }
     source.onended = () => {
       source.disconnect()
       filter?.disconnect()
@@ -254,9 +301,22 @@ export class GuitarAudio {
         this.bookings.push({
           at: bookedAt,
           undo: () => {
-            // Let the note ring on as if the strum had never been booked.
-            previous.gain.gain.cancelScheduledValues(0)
-            previous.gain.gain.value = previous.level
+            // Let the note ring on as if the strum had never been booked,
+            // continuing its own envelope (a palm-muted note keeps decaying).
+            const g = previous.gain.gain
+            g.cancelScheduledValues(0)
+            if (previous.palm && this.ctx) {
+              const now = this.ctx.currentTime
+              if (now <= previous.start) {
+                g.value = previous.level
+                g.setTargetAtTime(0, previous.start + PALM.attack, PALM.tau)
+              } else {
+                g.setValueAtTime(palmLevelAt(previous.level, previous.start, now), now)
+                g.setTargetAtTime(0, Math.max(now, previous.start + PALM.attack), PALM.tau)
+              }
+            } else {
+              g.value = previous.level
+            }
             previous.source.stop(previous.stop)
             if (this.voices[string] === null) this.voices[string] = previous
           },

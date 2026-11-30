@@ -2,6 +2,9 @@
 
 import { PATTERNS, TEMPO_DEFAULT, clampTempo } from './rhythm'
 
+export type PalmMuteMode = 'hold' | 'toggle' | 'off'
+export const PALM_MUTE_MODES: readonly PalmMuteMode[] = ['hold', 'toggle', 'off']
+
 export interface Settings {
   /** Holding a chord strums it automatically. Off: holding only frets the chord. */
   autoStrum: boolean
@@ -9,6 +12,8 @@ export interface Settings {
   bpm: number
   /** Swipe speed sets loudness, brightness and string spread. Off: every pluck is the same. */
   swipeDynamics: boolean
+  /** Palm mute bridge: hold it to mute, tap to switch mute on/off, or hide it. */
+  palmMute: PalmMuteMode
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -16,6 +21,7 @@ export const DEFAULT_SETTINGS: Settings = {
   patternId: PATTERNS[0].id,
   bpm: TEMPO_DEFAULT,
   swipeDynamics: true,
+  palmMute: 'hold',
 }
 
 const KEY = 'smart-guitar.settings.v1'
@@ -37,6 +43,9 @@ export function parseSettings(raw: string | null): Settings {
         : DEFAULT_SETTINGS.patternId,
     bpm: typeof o.bpm === 'number' && Number.isFinite(o.bpm) ? clampTempo(o.bpm) : DEFAULT_SETTINGS.bpm,
     swipeDynamics: typeof o.swipeDynamics === 'boolean' ? o.swipeDynamics : DEFAULT_SETTINGS.swipeDynamics,
+    palmMute: PALM_MUTE_MODES.includes(o.palmMute as PalmMuteMode)
+      ? (o.palmMute as PalmMuteMode)
+      : DEFAULT_SETTINGS.palmMute,
   }
 }
 

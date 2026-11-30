@@ -133,7 +133,7 @@ describe('settings', () => {
   it('round-trips through storage', () => {
     const store = new Map<string, string>()
     const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) }
-    const s = { autoStrum: false, patternId: 'folk', bpm: 132, swipeDynamics: false }
+    const s = { autoStrum: false, patternId: 'folk', bpm: 132, swipeDynamics: false, palmMute: 'toggle' as const }
     saveSettings(s, storage)
     expect(loadSettings(storage)).toEqual(s)
   })
@@ -141,7 +141,7 @@ describe('settings', () => {
   it('falls back to defaults for missing, broken or out-of-range values', () => {
     expect(parseSettings(null)).toEqual(DEFAULT_SETTINGS)
     expect(parseSettings('{not json')).toEqual(DEFAULT_SETTINGS)
-    expect(parseSettings('{"autoStrum":"yes","patternId":"polka","bpm":"fast","swipeDynamics":1}')).toEqual(DEFAULT_SETTINGS)
+    expect(parseSettings('{"autoStrum":"yes","patternId":"polka","bpm":"fast","swipeDynamics":1,"palmMute":"sometimes"}')).toEqual(DEFAULT_SETTINGS)
     expect(parseSettings('{"bpm":999}').bpm).toBe(TEMPO_MAX)
     expect(parseSettings('{"bpm":3}').bpm).toBe(TEMPO_MIN)
   })

@@ -1,6 +1,7 @@
 import './style.css'
 
 import { type Vibration, drawNeck, drawPad, loadTextures, padIsVibrating } from './art'
+import { inBridge } from './geometry'
 import { GuitarAudio } from './audio'
 import {
   CHORDS,
@@ -26,7 +27,7 @@ import {
   stepAccent,
   tapTempo,
 } from './rhythm'
-import { loadSettings, saveSettings } from './settings'
+import { PALM_MUTE_MODES, type PalmMuteMode, loadSettings, saveSettings } from './settings'
 import {
   TAP_STRENGTH,
   crossedStrings,
@@ -239,6 +240,23 @@ const settingsOverlay = el(
     ),
     settingRow('set-auto', 'Auto strum', 'Holding a chord strums it in the chosen pattern. Off: holding only frets the chord.'),
     settingRow('set-dynamics', 'Swipe dynamics', 'Faster swipes play louder, brighter and tighter. Off: every pluck is the same.'),
+    el(
+      'div',
+      { class: 'setting stacked' },
+      el(
+        'div',
+        { class: 'setting-text' },
+        el('strong', { id: 'set-palm-title' }, 'Palm mute'),
+        el('span', {}, 'The bridge strip under the strings. Hold: mute while you touch it. Toggle: tap to switch the mute on or off. Off: hide it.'),
+      ),
+      el(
+        'div',
+        { class: 'segmented', role: 'radiogroup', 'aria-labelledby': 'set-palm-title' },
+        ...PALM_MUTE_MODES.map((m) =>
+          el('button', { type: 'button', role: 'radio', 'aria-checked': 'false', 'data-palm': m }, m[0].toUpperCase() + m.slice(1)),
+        ),
+      ),
+    ),
   ),
 )
 app.append(settingsOverlay)
@@ -303,6 +321,17 @@ function render(): void {
     sw.classList.toggle('on', on)
   }
   $('#settings-btn').innerHTML = ICON_GEAR
+  for (const b of settingsOverlay.querySelectorAll<HTMLButtonElement>('[data-palm]')) {
+    const on = b.dataset.palm === settings.palmMute
+    b.setAttribute('aria-checked', String(on))
+    b.classList.toggle('on', on)
+  }
+  padCanvas.setAttribute(
+    'aria-label',
+    settings.palmMute === 'off'
+      ? 'Six strings: tap one or swipe across them'
+      : `Six strings: tap one or swipe across them. Bridge strip at the bottom: ${settings.palmMute === 'hold' ? 'hold' : 'tap'} to palm mute${audio.isPalmMuted ? ' (muted)' : ''}.`,
+  )
 
   const muteBtn = $<HTMLButtonElement>('#mute')
   muteBtn.innerHTML = audio.isMuted ? ICON_MUTED : ICON_SOUND
@@ -324,7 +353,11 @@ function requestPadFrame(): void {
 
 function paintPad(now: number): void {
   padFrame = 0
-  drawPad(padCanvas, currentChord(), vibrations, now)
+  drawPad(padCanvas, currentChord(), vibrations, now, {
+    show: settings.palmMute !== 'off',
+    muted: audio.isPalmMuted,
+    hint: settings.palmMute === 'toggle' ? 'TAP HERE TO PALM MUTE' : 'HOLD HERE TO PALM MUTE',
+  })
   if (padIsVibrating(vibrations, now)) requestPadFrame()
 }
 
@@ -369,7 +402,7 @@ function showStrum(direction: 'down' | 'up', notes: (number | null)[], strength 
       vibrations[s] = null // muted by the fretting hand
       continue
     }
-    vibrate(s, (direction === 'down' ? 1 : 0.85) * strength, i * STRUM_SPREAD_S)
+    vibrate(s, (direction === 'down' ? 1 : 0.85) * strength * (audio.isPalmMuted ? 0.35 : 1), i * STRUM_SPREAD_S)
     i += 1
   }
   requestPadFrame()
@@ -519,8 +552,35 @@ chordGrid.addEventListener('keydown', (event) => {
 })
 
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) releaseAllHolds()
+  if (document.hidden) {
+    releaseAllHolds()
+    if (settings.palmMute === 'hold') {
+      palmFingers.clear()
+      setPalm(false)
+    }
+  }
 })
+
+// ---------------------------------------------------------------- palm mute
+
+/** Fingers resting on the bridge strip (hold mode). */
+const palmFingers = new Set<number>()
+
+function setPalm(on: boolean): void {
+  if (on === audio.isPalmMuted) return
+  audio.setPalmMute(on)
+  if (on) vibrations.fill(null) // ringing strings are damped
+  rebook() // booked auto strums pick up the new mute state
+  render()
+}
+
+function setPalmMode(mode: PalmMuteMode): void {
+  settings.palmMute = mode
+  saveSettings(settings)
+  palmFingers.clear()
+  setPalm(false)
+  render()
+}
 
 // ---------------------------------------------------------------- string pad
 
@@ -542,13 +602,23 @@ function pluckString(s: number, delay = 0, strength = TAP_STRENGTH): void {
     requestPadFrame()
     return
   }
-  vibrate(s, Math.min(1, strength * 1.1), delay)
+  vibrate(s, Math.min(1, strength * 1.1) * (audio.isPalmMuted ? 0.35 : 1), delay)
   audio.pluck(s, midi, strength, delay)
 }
 
 padCanvas.addEventListener('pointerdown', (event) => {
   event.preventDefault()
   const rect = padCanvas.getBoundingClientRect()
+  if (inBridge(event.clientY - rect.top, rect.height, settings.palmMute !== 'off')) {
+    padCanvas.setPointerCapture(event.pointerId)
+    if (settings.palmMute === 'hold') {
+      palmFingers.add(event.pointerId)
+      setPalm(true)
+    } else {
+      setPalm(!audio.isPalmMuted)
+    }
+    return
+  }
   const zone = zoneAt(event.clientX, rect.left, rect.width, STRING_COUNT)
   if (zone < 0 || zone >= STRING_COUNT) return
   padCanvas.setPointerCapture(event.pointerId)
@@ -584,7 +654,10 @@ padCanvas.addEventListener('pointermove', (event) => {
 })
 
 for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) {
-  padCanvas.addEventListener(type, (event) => padFingers.delete(event.pointerId))
+  padCanvas.addEventListener(type, (event) => {
+    padFingers.delete(event.pointerId)
+    if (palmFingers.delete(event.pointerId) && palmFingers.size === 0 && settings.palmMute === 'hold') setPalm(false)
+  })
 }
 padCanvas.addEventListener('contextmenu', (event) => event.preventDefault())
 
@@ -623,6 +696,9 @@ document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && !settingsOverlay.hidden) setSettingsOpen(false)
 })
 $('#set-auto').addEventListener('click', () => setAutoStrum(!settings.autoStrum))
+for (const b of settingsOverlay.querySelectorAll<HTMLButtonElement>('[data-palm]')) {
+  b.addEventListener('click', () => setPalmMode(b.dataset.palm as PalmMuteMode))
+}
 $('#set-dynamics').addEventListener('click', () => {
   settings.swipeDynamics = !settings.swipeDynamics
   saveSettings(settings)

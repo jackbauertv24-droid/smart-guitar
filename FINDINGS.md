@@ -9,7 +9,7 @@
 | M3 | Real instrument look: canvas neck with CC0 photo textures | done |
 | M4 | Re-plucking a string stops its previous note | done |
 | M5 | Strum velocity and spread from swipe speed (switchable) | done |
-| M6 | Palm mute | |
+| M6 | Palm mute (hold / toggle / off) | done |
 | M7 | Strum patterns and tempo on the audio clock (configurable, auto strum can be switched off) | done |
 | M8 | More chords (7ths, sus), left-handed mode | |
 
@@ -167,3 +167,38 @@ checking on a real phone.
 **Settings sheet.** A ⚙ button opens Settings (Escape, × or the backdrop
 close it): Auto strum and Swipe dynamics, both remembered. Settings saved by
 an older version keep their values and get defaults for new options.
+
+## Learned in M6
+
+**What a palm-muted note is.** Same pluck, but 15% quieter, low-passed to
+700–1400 Hz, held for 20 ms and then pulled down with a 70 ms time constant
+(stopped after 0.6 s). Engaging the mute damps strings already ringing with a
+30 ms fade. Rendered offline (G strum):
+
+| Check | Result |
+| --- | --- |
+| Muted vs open, first 0.2 s | −7 dB (keeps a clear attack) |
+| Muted vs open, 0.4–1.0 s | −39 dB |
+| Spectral centroid | 1280 Hz muted vs 6680 Hz open |
+| Mute engaged on a ringing strum, 0.7–1.2 s | −29 dB, no click (max sample step 0.078 vs 0.146 while ringing) |
+
+**Undo must respect the envelope.** When a booked strum is taken back, the
+notes it would have cut are restored. For a palm-muted note "restore" means
+continuing its decay from where it should be now, not jumping back to full
+level; both the not-started and mid-decay cases render identical to never
+booking (−96 dB).
+
+**Auto strum follows the mute.** Changing the mute re-books the strums
+booked ahead, so the next beat is already muted (or open). Measured in the UI:
+18/18 notes muted with the bridge held, 18/18 open after lifting it while the
+chord stayed held.
+
+**Bridge strip.** 30 px at the bottom of the strumming area, drawn from the
+existing rosewood and maple textures (no new art). Strings end at its saddle.
+With palm mute Off the strip is hidden and the strings use the whole area.
+
+**Harness: lifting one of several fingers.** In this Chromium build
+`Input.dispatchTouchEvent` `touchEnd` releases exactly the points listed;
+an empty list releases all, and a `touchMove` that omits a point does not
+release it. The first palm test "failed" because the harness lifted the chord
+finger together with the palm finger.

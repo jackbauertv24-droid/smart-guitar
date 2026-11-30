@@ -84,3 +84,16 @@ export const PAD_GAUGE = [4.2, 3.6, 3.0, 2.4, 1.8, 1.5]
 
 /** Strings 6–3 are bronze-wound; 2 and 1 are plain steel. */
 export const isWound = (s: number) => s <= 3
+
+/** Height of the bridge strip at the bottom of the strumming pad (CSS px), when palm mute is enabled. */
+export const BRIDGE_HEIGHT = 30
+
+/** y where the strings end: the top of the bridge strip, or the pad bottom without one. */
+export function padStringsBottom(height: number, bridge: boolean): number {
+  return bridge ? Math.max(0, height - BRIDGE_HEIGHT) : height
+}
+
+/** Is a touch at `y` (relative to the pad top) on the bridge strip? */
+export function inBridge(y: number, height: number, bridge: boolean): boolean {
+  return bridge && y >= padStringsBottom(height, true) && y <= height
+}
