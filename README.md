@@ -9,8 +9,17 @@ yourself.
 ## Features
 
 - **Hold to strum** – 10 chords (C Am Dm F G Em D A E Bm). Holding one strums
-  down/up every 640 ms; releasing stops. With two fingers on two chords, lifting
-  the newer one hands the strum back to the one still held.
+  it in a rhythm; releasing stops at once. With two fingers on two chords,
+  lifting the newer one hands the strum back to the one still held, without
+  losing the beat.
+- **Rhythm controls** (remembered on the device):
+  - **Auto strum** on/off. Off: holding a chord only frets it (the neck shows
+    the shape) and you play the strings yourself.
+  - **Pattern** – Classic ↓·↑·↓·↑·, Downs, Eighths, Folk, Rock, Ballad,
+    Off-beat. The beat cells under the chord name show the bar as it plays.
+  - **Tempo** 50–180 BPM with − / +, or tap the BPM number in time.
+  - Strums are timed on the audio clock, so the rhythm stays exact even when
+    the phone is busy.
 - **String pad** – six strings, low E on the left. Tap a string, or swipe across
   them; several fingers at once work. The strings always sound the selected
   chord; strings the chord does not use stay silent (×).
@@ -50,6 +59,8 @@ Every push to `main` runs the tests, builds, and deploys to GitHub Pages.
 | `src/geometry.ts` | Where the neck, dots and pad strings are drawn (pure, shared with the tests) |
 | `src/art.ts` | Canvas drawing of the neck and strumming area from textures |
 | `src/voices.ts` | One-note-per-string decision: fade, cancel or leave the previous note |
+| `src/rhythm.ts` | Strum patterns, beat clock, tap tempo |
+| `src/settings.ts` | Saved settings with safe defaults |
 | `src/audio.ts` | Web Audio graph, voice cache, audio unlock |
 | `src/main.ts` | UI, hold-to-strum, string pad |
 | `test/` | Chord correctness, finger paths, measured pitch of every playable note, drawing geometry |

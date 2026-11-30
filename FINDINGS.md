@@ -10,7 +10,7 @@
 | M4 | Re-plucking a string stops its previous note | done |
 | M5 | Strum velocity and spread from swipe speed | |
 | M6 | Palm mute | |
-| M7 | Strum patterns and tempo on the audio clock | |
+| M7 | Strum patterns and tempo on the audio clock (configurable, auto strum can be switched off) | done |
 | M8 | More chords (7ths, sus), left-handed mode | |
 
 ## Learned in M1
@@ -86,3 +86,44 @@ OfflineAudioContext in Chromium (48 kHz):
 | Largest sample-to-sample step at the choke vs. during normal ringing | 0.063 vs. 0.102 (no click) |
 
 `GuitarAudio.init()` accepts an OfflineAudioContext for this.
+
+## Learned in M7
+
+**Book ahead on the audio clock.** A 25 ms scheduler books every strum that
+falls in the next 300 ms at its exact AudioContext time. Held G for 8 s with
+the page frozen for 200 ms every 450 ms (Chromium, touch emulation):
+
+| Build | Page | Gap between strums | Worst drift from the beat |
+| --- | --- | --- | --- |
+| M4 (setInterval) | idle | 639–668 ms | 49 ms |
+| M4 (setInterval) | frozen 200 ms / 450 ms | 450–850 ms | 231 ms |
+| M7 (audio clock) | idle | 638 ms | 0.01 ms |
+| M7 (audio clock) | frozen 200 ms / 450 ms | 638 ms | 0.01 ms |
+
+**Taking back what was booked.** Releasing, switching chords, or changing
+pattern, tempo or capo cancels the strums booked after "now" and re-books from
+the same place in the bar. A booked strum had already scheduled a fade on the
+notes still ringing; cancelling restores them (cancelScheduledValues, original
+gain, original stop time). Every string of a strum is filed under the strum's
+start, so a strum is taken back whole. Rendered offline, a booked-then-cancelled
+strum leaves the output identical to never booking it (−106 dB residual).
+`StrumClock.rewind(t)` and `GuitarAudio.cancelAfter(t)` share one boundary
+(strictly after t) so a step is never played twice or dropped.
+
+**Late steps are skipped, not played late.** If the page is frozen longer than
+the 300 ms look-ahead, steps more than 30 ms overdue are dropped so the rhythm
+does not stumble.
+
+**Settings** (auto strum, pattern, BPM) live in localStorage under
+`smart-guitar.settings.v1`; unreadable or out-of-range values fall back to
+defaults, and storage that throws (private mode) does not break the app.
+
+**Small screens.** The new rhythm row squeezed the chord buttons on an
+iPhone SE until their text overlapped. Short screens now hide the tuning
+subtitle and chord tabs and use a shorter strumming area; the pattern menu
+shows names only (the beat cells show the arrows), checked to fit for every
+pattern at 375 px.
+
+**Test harness note.** Counting `AudioBufferSourceNode.start()` calls
+over-counts once strums are booked ahead; the smoke check now counts only
+notes not cancelled before they start.

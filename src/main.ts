@@ -14,11 +14,29 @@ import {
   stringMidi,
   tabText,
 } from './chords'
+import {
+  PATTERNS,
+  STEPS_PER_BAR,
+  StrumClock,
+  TEMPO_MAX,
+  TEMPO_MIN,
+  clampTempo,
+  patternById,
+  patternGlyphs,
+  stepAccent,
+  tapTempo,
+} from './rhythm'
+import { loadSettings, saveSettings } from './settings'
 import { crossedStrings, zoneAt, zoneWithHysteresis } from './strum'
 
 declare const __BUILD__: string
 
-const STRUM_INTERVAL_MS = 640
+/** How far ahead strums are booked on the audio clock, and how often the scheduler runs. */
+const LOOKAHEAD_S = 0.3
+const SCHEDULER_MS = 25
+/** A step missed by more than this (page was frozen) is skipped rather than played late. */
+const LATE_S = 0.03
+const STRUM_SPREAD_S = 0.026
 const SWEEP_SPREAD_S = 0.012
 const ZONE_MARGIN_PX = 6
 
@@ -35,6 +53,7 @@ const state = {
   holds: new Map<number, string>(),
 }
 
+const settings = loadSettings()
 const audio = new GuitarAudio()
 const holding = () => state.holds.size > 0
 const currentChord = () => chordById(state.chordId)
@@ -92,6 +111,7 @@ app.append(
         el('span', { id: 'chord-tab' }),
       ),
       el('p', { id: 'hint' }),
+      el('p', { class: 'beats', id: 'beats', 'aria-hidden': 'true' }),
     ),
     el(
       'div',
@@ -99,6 +119,38 @@ app.append(
       el('button', { type: 'button', id: 'capo-down', 'aria-label': 'Capo down' }, '−'),
       el('div', { class: 'capo-value' }, el('small', {}, 'CAPO'), el('span', { id: 'capo' })),
       el('button', { type: 'button', id: 'capo-up', 'aria-label': 'Capo up' }, '+'),
+    ),
+  ),
+  el(
+    'section',
+    { class: 'rhythm', 'aria-label': 'Rhythm' },
+    el(
+      'button',
+      { type: 'button', class: 'switch', id: 'auto', role: 'switch', 'aria-checked': 'true' },
+      el('span', { class: 'switch-track' }, el('span', { class: 'switch-thumb' })),
+      el('span', { class: 'switch-label' }, 'Auto strum'),
+    ),
+    el(
+      'label',
+      { class: 'pattern' },
+      el('span', { class: 'visually-hidden' }, 'Strum pattern'),
+      el(
+        'select',
+        { id: 'pattern' },
+        ...PATTERNS.map((p) => el('option', { value: p.id }, p.name)),
+      ),
+    ),
+    el(
+      'div',
+      { class: 'tempo', role: 'group', 'aria-label': 'Tempo' },
+      el('button', { type: 'button', id: 'tempo-down', 'aria-label': 'Slower' }, '−'),
+      el(
+        'button',
+        { type: 'button', class: 'tempo-value', id: 'tap', 'aria-label': 'Tempo in BPM. Tap repeatedly to set it.' },
+        el('small', {}, 'BPM · TAP'),
+        el('span', { id: 'bpm' }),
+      ),
+      el('button', { type: 'button', id: 'tempo-up', 'aria-label': 'Faster' }, '+'),
     ),
   ),
   el(
@@ -154,15 +206,32 @@ function render(): void {
   $('#chord-name').textContent = chordName(c, capo)
   $('#chord-long').textContent = chordLongName(c, capo)
   $('#chord-tab').textContent = tabText(c)
-  $('#hint').textContent = holding()
-    ? 'Strumming · release to stop'
-    : capo > 0
-      ? `Capo ${capo} · playing the ${c.id} shape`
-      : 'Hold a chord to strum, or play the strings below'
+  $('#hint').textContent =
+    holding() && settings.autoStrum
+      ? 'Strumming · release to stop'
+      : holding()
+        ? `Fretting ${c.id} · play the strings below`
+        : capo > 0
+          ? `Capo ${capo} · playing the ${c.id} shape`
+          : settings.autoStrum
+            ? 'Hold a chord to strum, or play the strings below'
+            : 'Hold a chord to fret it, then play the strings below'
   $('#capo').textContent = String(capo)
   ;($('#capo-down') as HTMLButtonElement).disabled = capo === 0
   ;($('#capo-up') as HTMLButtonElement).disabled = capo === MAX_CAPO
   app.classList.toggle('is-holding', holding())
+
+  const auto = $<HTMLButtonElement>('#auto')
+  auto.setAttribute('aria-checked', String(settings.autoStrum))
+  auto.classList.toggle('on', settings.autoStrum)
+  const patternSelect = $<HTMLSelectElement>('#pattern')
+  patternSelect.value = settings.patternId
+  patternSelect.disabled = !settings.autoStrum
+  $('#bpm').textContent = String(settings.bpm)
+  ;($('#tap') as HTMLButtonElement).disabled = !settings.autoStrum
+  ;($('#tempo-down') as HTMLButtonElement).disabled = !settings.autoStrum || settings.bpm <= TEMPO_MIN
+  ;($('#tempo-up') as HTMLButtonElement).disabled = !settings.autoStrum || settings.bpm >= TEMPO_MAX
+  renderBeats()
 
   for (const btn of chordGrid.querySelectorAll<HTMLButtonElement>('.chord')) {
     const shape = chordById(btn.dataset.chord!)
@@ -211,14 +280,32 @@ function vibrate(s: number, strength: number, delaySeconds = 0): void {
 new ResizeObserver(() => render()).observe(app)
 
 // ---------------------------------------------------------------- hold-to-strum
+//
+// While a chord is held (and auto strum is on), a scheduler wakes every 25 ms
+// and books the pattern's strums for the next 300 ms onto the audio clock, so
+// timing stays exact even if the page stutters. Releasing, switching chords or
+// changing the pattern/tempo takes back what was booked ahead and re-books it.
 
-let strumTimer: number | null = null
-let strumUp = false
+const clock = new StrumClock()
+let schedulerTimer: number | null = null
+let beatStep: number | null = null
 
-function strumNow(direction: 'down' | 'up'): void {
+/** Booked strums waiting for their moment to show on screen. */
+interface BookedVisual {
+  time: number
+  step: number
+  stroke: 'down' | 'up' | null
+  notes: (number | null)[]
+}
+let bookedVisuals: BookedVisual[] = []
+let visualFrame = 0
+
+const currentNotes = () => {
   const c = currentChord()
-  const notes = Array.from({ length: STRING_COUNT }, (_, s) => stringMidi(c, s, state.capo))
-  audio.strum(notes, direction)
+  return Array.from({ length: STRING_COUNT }, (_, s) => stringMidi(c, s, state.capo))
+}
+
+function showStrum(direction: 'down' | 'up', notes: (number | null)[], strength = 1): void {
   const order = direction === 'down' ? [0, 1, 2, 3, 4, 5] : [5, 4, 3, 2, 1, 0]
   let i = 0
   for (const s of order) {
@@ -226,24 +313,108 @@ function strumNow(direction: 'down' | 'up'): void {
       vibrations[s] = null // muted by the fretting hand
       continue
     }
-    vibrate(s, direction === 'down' ? 1 : 0.85, i * 0.026)
+    vibrate(s, (direction === 'down' ? 1 : 0.85) * strength, i * STRUM_SPREAD_S)
     i += 1
   }
+  requestPadFrame()
 }
 
-function restartStrumLoop(): void {
-  if (strumTimer !== null) window.clearInterval(strumTimer)
-  strumUp = false
-  strumNow('down')
-  strumTimer = window.setInterval(() => {
-    strumUp = !strumUp
-    strumNow(strumUp ? 'up' : 'down')
-  }, STRUM_INTERVAL_MS)
+/** One immediate strum (keyboard). */
+function strumNow(direction: 'down' | 'up'): void {
+  const notes = currentNotes()
+  audio.strum(notes, direction)
+  showStrum(direction, notes)
 }
 
-function stopStrumLoop(): void {
-  if (strumTimer !== null) window.clearInterval(strumTimer)
-  strumTimer = null
+function schedule(): void {
+  if (!clock.running) return
+  const now = audio.now
+  const pattern = patternById(settings.patternId)
+  for (const { step, time } of clock.take(now + LOOKAHEAD_S)) {
+    if (time < now - LATE_S) continue
+    const stroke = pattern.steps[step % STEPS_PER_BAR]
+    const notes = currentNotes()
+    if (stroke) {
+      audio.strumAt(notes, stroke, Math.max(time, now), { accent: stepAccent(step), bookAhead: true })
+    }
+    bookedVisuals.push({ time, step, stroke, notes })
+  }
+  requestVisualFrame()
+}
+
+function requestVisualFrame(): void {
+  if (!visualFrame) visualFrame = requestAnimationFrame(showDueVisuals)
+}
+
+function showDueVisuals(): void {
+  visualFrame = 0
+  const now = audio.now
+  let changed = false
+  while (bookedVisuals.length > 0 && bookedVisuals[0].time <= now) {
+    const v = bookedVisuals.shift()!
+    beatStep = v.step % STEPS_PER_BAR
+    if (v.stroke) showStrum(v.stroke, v.notes, stepAccent(v.step))
+    changed = true
+  }
+  if (changed) renderBeats()
+  if (bookedVisuals.length > 0) requestVisualFrame()
+}
+
+/** Takes back everything booked after now; the clock re-books it on the next tick. */
+function unbookFuture(): number {
+  const now = audio.now
+  audio.cancelAfter(now)
+  clock.rewind(now)
+  bookedVisuals = bookedVisuals.filter((v) => v.time <= now)
+  return now
+}
+
+function startStrumming(): void {
+  if (!settings.autoStrum || clock.running) return
+  clock.start(audio.now + 0.005, settings.bpm)
+  schedulerTimer = window.setInterval(schedule, SCHEDULER_MS)
+  schedule()
+}
+
+/** Chord, pattern or capo changed while strumming: keep the bar position, re-book with the new values. */
+function rebook(): void {
+  if (!clock.running) return
+  unbookFuture()
+  schedule()
+}
+
+function stopStrumming(): void {
+  if (schedulerTimer !== null) window.clearInterval(schedulerTimer)
+  schedulerTimer = null
+  if (clock.running) unbookFuture()
+  clock.stop()
+  beatStep = null
+  renderBeats()
+}
+
+function setTempo(bpm: number): void {
+  settings.bpm = clampTempo(bpm)
+  saveSettings(settings)
+  if (clock.running) {
+    unbookFuture()
+    clock.setTempo(settings.bpm)
+    schedule()
+  }
+  render()
+}
+
+function renderBeats(): void {
+  const beats = $<HTMLElement>('#beats')
+  beats.hidden = !settings.autoStrum
+  const glyphs = [...patternGlyphs(patternById(settings.patternId))]
+  if (beats.childElementCount !== STEPS_PER_BAR) {
+    beats.replaceChildren(...glyphs.map(() => el('span')))
+  }
+  glyphs.forEach((g, i) => {
+    const cell = beats.children[i] as HTMLElement
+    cell.textContent = g
+    cell.classList.toggle('now', clock.running && beatStep === i)
+  })
 }
 
 function releaseHold(pointerId: number): void {
@@ -251,15 +422,16 @@ function releaseHold(pointerId: number): void {
   if (holding()) {
     // Another finger is still on a chord: hand the strum over to it.
     state.chordId = [...state.holds.values()].at(-1)!
+    rebook()
   } else {
-    stopStrumLoop()
+    stopStrumming()
   }
   render()
 }
 
 function releaseAllHolds(): void {
   state.holds.clear()
-  stopStrumLoop()
+  stopStrumming()
   render()
 }
 
@@ -270,7 +442,8 @@ chordGrid.addEventListener('pointerdown', (event) => {
   btn.setPointerCapture(event.pointerId)
   state.holds.set(event.pointerId, btn.dataset.chord!)
   state.chordId = btn.dataset.chord!
-  restartStrumLoop()
+  if (clock.running) rebook()
+  else startStrumming()
   render()
 })
 for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) {
@@ -348,11 +521,37 @@ padCanvas.addEventListener('contextmenu', (event) => event.preventDefault())
 
 $('#capo-down').addEventListener('click', () => {
   state.capo = Math.max(0, state.capo - 1)
+  rebook()
   render()
 })
 $('#capo-up').addEventListener('click', () => {
   state.capo = Math.min(MAX_CAPO, state.capo + 1)
+  rebook()
   render()
+})
+
+$('#auto').addEventListener('click', () => {
+  settings.autoStrum = !settings.autoStrum
+  saveSettings(settings)
+  if (!settings.autoStrum) stopStrumming()
+  else if (holding()) startStrumming()
+  render()
+})
+$<HTMLSelectElement>('#pattern').addEventListener('change', (event) => {
+  settings.patternId = patternById((event.target as HTMLSelectElement).value).id
+  saveSettings(settings)
+  rebook()
+  render()
+})
+$('#tempo-down').addEventListener('click', () => setTempo(settings.bpm - 2))
+$('#tempo-up').addEventListener('click', () => setTempo(settings.bpm + 2))
+
+let taps: number[] = []
+$('#tap').addEventListener('click', () => {
+  const t = performance.now() / 1000
+  taps = [...taps.filter((x) => t - x < 8), t]
+  const bpm = tapTempo(taps)
+  if (bpm !== null) setTempo(bpm)
 })
 $('#mute').addEventListener('click', () => {
   audio.setMuted(!audio.isMuted)

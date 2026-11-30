@@ -17,6 +17,14 @@ type AudioCtor = typeof AudioContext
 interface Voice extends VoiceTimes {
   source: AudioBufferSourceNode
   gain: GainNode
+  /** Gain the voice was started at (to undo a scheduled choke). */
+  level: number
+}
+
+/** Something booked ahead that cancelAfter() may take back. */
+interface Booking {
+  at: number
+  undo: () => void
 }
 
 export class GuitarAudio {
@@ -28,6 +36,8 @@ export class GuitarAudio {
   private listeners = new Set<() => void>()
   /** The note each string is sounding (or has scheduled), low E first. */
   private voices: (Voice | null)[] = []
+  /** Undo steps for strums booked ahead, in booking order. */
+  private bookings: Booking[] = []
 
   /**
    * Creates the audio graph if possible. Returns false when Web Audio is
@@ -115,25 +125,90 @@ export class GuitarAudio {
     return this.muted
   }
 
+  /** Current audio-clock time (seconds). */
+  get now(): number {
+    return this.ctx?.currentTime ?? 0
+  }
+
   /**
-   * Plays `midi` on `string`, ending whatever that string was still sounding.
-   * `delaySeconds` schedules it slightly ahead (used for strum spread).
+   * Plays `midi` on `string` right away (plus `delaySeconds`), ending
+   * whatever that string was still sounding.
    */
   pluck(string: number, midi: number, velocity = 0.8, delaySeconds = 0): void {
+    if (!this.ctx) return
+    this.play(string, midi, velocity, this.ctx.currentTime + 0.005 + delaySeconds, null)
+  }
+
+  /** Touching a string without fretting a note (a muted string): it stops ringing. */
+  damp(string: number, delaySeconds = 0): void {
+    if (!this.ctx) return
+    this.choke(string, this.ctx.currentTime + 0.005 + delaySeconds, null)
+  }
+
+  /** Strums now. See strumAt. */
+  strum(notes: readonly (number | null)[], direction: 'down' | 'up'): void {
+    if (!this.ctx) return
+    this.strumAt(notes, direction, this.ctx.currentTime + 0.005)
+  }
+
+  /**
+   * Strums all six strings starting at audio time `at`. `notes` has one entry
+   * per string, low E first; null strings are muted by the fretting hand, so
+   * they are damped, not played. With `bookAhead`, cancelAfter() can take the
+   * strum back (and un-choke the notes it would have cut) until it sounds.
+   */
+  strumAt(
+    notes: readonly (number | null)[],
+    direction: 'down' | 'up',
+    at: number,
+    opts: { accent?: number; bookAhead?: boolean; spread?: number } = {},
+  ): void {
+    const spread = opts.spread ?? 0.026
+    const accent = opts.accent ?? 1
+    // Every string of a booked strum is filed under the strum's start time, so
+    // cancelAfter() takes a strum back whole or not at all.
+    const bookedAt = opts.bookAhead ? at : null
+    const order = notes.map((_, s) => s)
+    if (direction === 'up') order.reverse()
+    const strength = (direction === 'down' ? 0.72 : 0.62) * accent
+    let i = 0
+    for (const s of order) {
+      const midi = notes[s]
+      if (midi === null) {
+        this.choke(s, at + i * spread, bookedAt)
+      } else {
+        this.play(s, midi, strength - i * 0.015, at + i * spread, bookedAt)
+        i += 1
+      }
+    }
+  }
+
+  /** Takes back every booked-ahead strum that starts after audio time `t`. */
+  cancelAfter(t: number): void {
+    const keep: Booking[] = []
+    const undo: Booking[] = []
+    for (const b of this.bookings) (b.at > t ? undo : keep).push(b)
+    for (const b of undo.reverse()) b.undo()
+    // Bookings that have sounded can no longer be taken back.
+    const horizon = this.now - 0.05
+    this.bookings = keep.filter((b) => b.at > horizon)
+  }
+
+  private play(string: number, midi: number, velocity: number, when: number, bookedAt: number | null): void {
     if (this.muted || !this.running || !this.ctx || !this.input) return
     const ctx = this.ctx
     const { buffer, rate } = this.voice(midi)
-    const when = ctx.currentTime + 0.005 + delaySeconds
-    this.choke(string, when)
+    this.choke(string, when, bookedAt)
 
     const source = ctx.createBufferSource()
     source.buffer = buffer
     source.playbackRate.value = rate
     const gain = ctx.createGain()
-    gain.gain.value = Math.min(1, velocity * 0.55)
+    const level = Math.min(1, velocity * 0.55)
+    gain.gain.value = level
     source.connect(gain).connect(this.input)
     const stop = when + PLUCK_SECONDS / rate + 0.05
-    const voice: Voice = { source, gain, start: when, stop }
+    const voice: Voice = { source, gain, level, start: when, stop }
     source.onended = () => {
       source.disconnect()
       gain.disconnect()
@@ -142,35 +217,18 @@ export class GuitarAudio {
     source.start(when)
     source.stop(stop)
     this.voices[string] = voice
-  }
-
-  /** Touching a string without fretting a note (a muted string): it stops ringing. */
-  damp(string: number, delaySeconds = 0): void {
-    if (!this.ctx) return
-    this.choke(string, this.ctx.currentTime + 0.005 + delaySeconds)
-  }
-
-  /**
-   * Strums all six strings. `notes` is one entry per string, low E first;
-   * null strings are muted by the fretting hand, so they are damped, not played.
-   */
-  strum(notes: readonly (number | null)[], direction: 'down' | 'up', spread = 0.026): void {
-    const order = notes.map((_, s) => s)
-    if (direction === 'up') order.reverse()
-    const strength = direction === 'down' ? 0.72 : 0.62
-    let i = 0
-    for (const s of order) {
-      const midi = notes[s]
-      if (midi === null) {
-        this.damp(s, i * spread)
-      } else {
-        this.pluck(s, midi, strength - i * 0.015, i * spread)
-        i += 1
-      }
+    if (bookedAt !== null) {
+      this.bookings.push({
+        at: bookedAt,
+        undo: () => {
+          source.stop(0)
+          if (this.voices[string] === voice) this.voices[string] = null
+        },
+      })
     }
   }
 
-  private choke(string: number, at: number): void {
+  private choke(string: number, at: number, bookedAt: number | null): void {
     const previous = this.voices[string] ?? null
     const plan = chokePlan(previous, at)
     if (!previous || plan.kind === 'none') return
@@ -179,6 +237,18 @@ export class GuitarAudio {
     } else {
       previous.gain.gain.setTargetAtTime(0, plan.at, CHOKE_TAU)
       previous.source.stop(plan.at + CHOKE_TAIL)
+      if (bookedAt !== null) {
+        this.bookings.push({
+          at: bookedAt,
+          undo: () => {
+            // Let the note ring on as if the strum had never been booked.
+            previous.gain.gain.cancelScheduledValues(0)
+            previous.gain.gain.value = previous.level
+            previous.source.stop(previous.stop)
+            if (this.voices[string] === null) this.voices[string] = previous
+          },
+        })
+      }
     }
     this.voices[string] = null
   }
