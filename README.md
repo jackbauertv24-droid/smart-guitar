@@ -20,6 +20,9 @@ yourself.
   hold it: finger positions with finger numbers, open (○) and muted (×)
   strings. It is drawn from CC0 photo textures (see [ASSETS.md](ASSETS.md)).
 - **Strings vibrate** in the strumming area when they are plucked or strummed.
+- **One note per string**, like a real guitar: plucking a string again cuts
+  off what it was still ringing, and strings a chord mutes (×) are damped when
+  you strum or touch them, so changing chords never leaves stray notes.
 - **Mute**, keyboard play (Enter/Space on a chord), and a build stamp in the
   bottom-right corner so you can tell which version is loaded.
 
@@ -46,6 +49,7 @@ Every push to `main` runs the tests, builds, and deploys to GitHub Pages.
 | `src/pluck.ts` | Plucked-string rendering with exact tuning (pure, testable) |
 | `src/geometry.ts` | Where the neck, dots and pad strings are drawn (pure, shared with the tests) |
 | `src/art.ts` | Canvas drawing of the neck and strumming area from textures |
+| `src/voices.ts` | One-note-per-string decision: fade, cancel or leave the previous note |
 | `src/audio.ts` | Web Audio graph, voice cache, audio unlock |
 | `src/main.ts` | UI, hold-to-strum, string pad |
 | `test/` | Chord correctness, finger paths, measured pitch of every playable note, drawing geometry |

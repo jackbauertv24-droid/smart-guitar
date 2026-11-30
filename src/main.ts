@@ -9,7 +9,6 @@ import {
   STRING_LABELS,
   chordById,
   chordLongName,
-  chordMidis,
   chordName,
   midiToNote,
   stringMidi,
@@ -218,11 +217,15 @@ let strumUp = false
 
 function strumNow(direction: 'down' | 'up'): void {
   const c = currentChord()
-  audio.strum(chordMidis(c, state.capo), direction)
+  const notes = Array.from({ length: STRING_COUNT }, (_, s) => stringMidi(c, s, state.capo))
+  audio.strum(notes, direction)
   const order = direction === 'down' ? [0, 1, 2, 3, 4, 5] : [5, 4, 3, 2, 1, 0]
   let i = 0
   for (const s of order) {
-    if (c.frets[s] === null) continue
+    if (notes[s] === null) {
+      vibrations[s] = null // muted by the fretting hand
+      continue
+    }
     vibrate(s, direction === 'down' ? 1 : 0.85, i * 0.026)
     i += 1
   }
@@ -295,9 +298,16 @@ document.addEventListener('visibilitychange', () => {
 const padFingers = new Map<number, number>()
 
 function pluckString(s: number, delay = 0): void {
-  vibrate(s, 0.9, delay)
   const midi = stringMidi(currentChord(), s, state.capo)
-  if (midi !== null) audio.pluck(midi, 0.82, delay)
+  if (midi === null) {
+    // A string the chord mutes: touching it just stops it ringing.
+    audio.damp(s, delay)
+    vibrations[s] = null
+    requestPadFrame()
+    return
+  }
+  vibrate(s, 0.9, delay)
+  audio.pluck(s, midi, 0.82, delay)
 }
 
 padCanvas.addEventListener('pointerdown', (event) => {

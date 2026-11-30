@@ -8,31 +8,46 @@
  */
 
 import { PLUCK_SECONDS, midiToFrequency, renderPluck } from './pluck'
+import { CHOKE_TAIL, CHOKE_TAU, type VoiceTimes, chokePlan } from './voices'
 
 const MAX_CACHED = 48
 
 type AudioCtor = typeof AudioContext
 
+interface Voice extends VoiceTimes {
+  source: AudioBufferSourceNode
+  gain: GainNode
+}
+
 export class GuitarAudio {
-  private ctx: AudioContext | null = null
+  private ctx: BaseAudioContext | null = null
   private master: GainNode | null = null
   private input: AudioNode | null = null
   private cache = new Map<number, { buffer: AudioBuffer; rate: number }>()
   private muted = false
   private listeners = new Set<() => void>()
+  /** The note each string is sounding (or has scheduled), low E first. */
+  private voices: (Voice | null)[] = []
 
-  /** Creates the audio graph if possible. Returns false when Web Audio is unavailable. */
-  init(): boolean {
+  /**
+   * Creates the audio graph if possible. Returns false when Web Audio is
+   * unavailable. `offline` renders into an OfflineAudioContext instead (used
+   * to measure the output; see FINDINGS.md).
+   */
+  init(offline?: OfflineAudioContext): boolean {
     if (this.ctx) return true
-    const Ctor: AudioCtor | undefined =
-      window.AudioContext ?? (window as unknown as { webkitAudioContext?: AudioCtor }).webkitAudioContext
-    if (!Ctor) return false
-
-    // iOS: play even with the ring/silent switch on (Safari 16.4+).
-    const nav = navigator as Navigator & { audioSession?: { type: string } }
-    if (nav.audioSession) nav.audioSession.type = 'playback'
-
-    const ctx = new Ctor({ latencyHint: 'interactive' })
+    let ctx: BaseAudioContext
+    if (offline) {
+      ctx = offline
+    } else {
+      const Ctor: AudioCtor | undefined =
+        window.AudioContext ?? (window as unknown as { webkitAudioContext?: AudioCtor }).webkitAudioContext
+      if (!Ctor) return false
+      // iOS: play even with the ring/silent switch on (Safari 16.4+).
+      const nav = navigator as Navigator & { audioSession?: { type: string } }
+      if (nav.audioSession) nav.audioSession.type = 'playback'
+      ctx = new Ctor({ latencyHint: 'interactive' })
+    }
 
     const master = ctx.createGain()
     master.gain.value = this.muted ? 0 : 1
@@ -70,6 +85,7 @@ export class GuitarAudio {
   }
 
   get running(): boolean {
+    if (typeof OfflineAudioContext !== 'undefined' && this.ctx instanceof OfflineAudioContext) return true
     return this.ctx?.state === 'running'
   }
 
@@ -81,7 +97,10 @@ export class GuitarAudio {
   unlock(): void {
     if (!this.init() || !this.ctx) return
     // Covers 'suspended' and iOS's 'interrupted' (after a call or alarm).
-    if (this.ctx.state !== 'running' && this.ctx.state !== 'closed') void this.ctx.resume().catch(() => {})
+    const ctx = this.ctx
+    if (ctx instanceof AudioContext && ctx.state !== 'running' && ctx.state !== 'closed') {
+      void ctx.resume().catch(() => {})
+    }
   }
 
   setMuted(muted: boolean): void {
@@ -96,11 +115,16 @@ export class GuitarAudio {
     return this.muted
   }
 
-  pluck(midi: number, velocity = 0.8, delaySeconds = 0): void {
+  /**
+   * Plays `midi` on `string`, ending whatever that string was still sounding.
+   * `delaySeconds` schedules it slightly ahead (used for strum spread).
+   */
+  pluck(string: number, midi: number, velocity = 0.8, delaySeconds = 0): void {
     if (this.muted || !this.running || !this.ctx || !this.input) return
     const ctx = this.ctx
     const { buffer, rate } = this.voice(midi)
     const when = ctx.currentTime + 0.005 + delaySeconds
+    this.choke(string, when)
 
     const source = ctx.createBufferSource()
     source.buffer = buffer
@@ -108,18 +132,55 @@ export class GuitarAudio {
     const gain = ctx.createGain()
     gain.gain.value = Math.min(1, velocity * 0.55)
     source.connect(gain).connect(this.input)
+    const stop = when + PLUCK_SECONDS / rate + 0.05
+    const voice: Voice = { source, gain, start: when, stop }
     source.onended = () => {
       source.disconnect()
       gain.disconnect()
+      if (this.voices[string] === voice) this.voices[string] = null
     }
     source.start(when)
-    source.stop(when + PLUCK_SECONDS / rate + 0.05)
+    source.stop(stop)
+    this.voices[string] = voice
   }
 
-  strum(midis: number[], direction: 'down' | 'up', spread = 0.026): void {
-    const ordered = direction === 'down' ? midis : [...midis].reverse()
+  /** Touching a string without fretting a note (a muted string): it stops ringing. */
+  damp(string: number, delaySeconds = 0): void {
+    if (!this.ctx) return
+    this.choke(string, this.ctx.currentTime + 0.005 + delaySeconds)
+  }
+
+  /**
+   * Strums all six strings. `notes` is one entry per string, low E first;
+   * null strings are muted by the fretting hand, so they are damped, not played.
+   */
+  strum(notes: readonly (number | null)[], direction: 'down' | 'up', spread = 0.026): void {
+    const order = notes.map((_, s) => s)
+    if (direction === 'up') order.reverse()
     const strength = direction === 'down' ? 0.72 : 0.62
-    ordered.forEach((midi, i) => this.pluck(midi, strength - i * 0.015, i * spread))
+    let i = 0
+    for (const s of order) {
+      const midi = notes[s]
+      if (midi === null) {
+        this.damp(s, i * spread)
+      } else {
+        this.pluck(s, midi, strength - i * 0.015, i * spread)
+        i += 1
+      }
+    }
+  }
+
+  private choke(string: number, at: number): void {
+    const previous = this.voices[string] ?? null
+    const plan = chokePlan(previous, at)
+    if (!previous || plan.kind === 'none') return
+    if (plan.kind === 'cancel') {
+      previous.source.stop(0)
+    } else {
+      previous.gain.gain.setTargetAtTime(0, plan.at, CHOKE_TAU)
+      previous.source.stop(plan.at + CHOKE_TAIL)
+    }
+    this.voices[string] = null
   }
 
   private voice(midi: number): { buffer: AudioBuffer; rate: number } {
@@ -139,7 +200,7 @@ export class GuitarAudio {
   }
 }
 
-function makeRoomImpulse(ctx: AudioContext): AudioBuffer {
+function makeRoomImpulse(ctx: BaseAudioContext): AudioBuffer {
   const length = Math.floor(ctx.sampleRate * 1.5)
   const buffer = ctx.createBuffer(2, length, ctx.sampleRate)
   for (let ch = 0; ch < 2; ch += 1) {

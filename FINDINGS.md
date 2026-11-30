@@ -7,7 +7,7 @@
 | M1 | Feature parity with the original prototype, rewritten without a framework; review fixes | done |
 | M2 | Installable offline PWA (manifest + service worker) | |
 | M3 | Real instrument look: canvas neck with CC0 photo textures | done |
-| M4 | Re-plucking a string stops its previous note | |
+| M4 | Re-plucking a string stops its previous note | done |
 | M5 | Strum velocity and spread from swipe speed | |
 | M6 | Palm mute | |
 | M7 | Strum patterns and tempo on the audio clock | |
@@ -62,3 +62,27 @@ guitar spacing (each fret 2^(-1/12) of the previous).
 (CC0, credited in ASSETS.md); flat or gradient fills are used only for UI
 marks. Missing art (inlays, capo, soundhole, wound-string detail) is listed in
 ASSETS.md under "Wanted" instead of being faked.
+
+## Learned in M4
+
+**One voice per string.** Each string keeps the note it is sounding. A new
+pluck on that string, or a damp, decides via `chokePlan` (src/voices.ts):
+nothing if the old note has ended, cancel it if it was only scheduled (a strum
+spreads strings a few ms ahead), otherwise fade it from the new pluck time
+with an 8 ms time constant and stop it 60 ms later.
+
+**Muted strings are damped, not skipped.** On a real guitar the fretting hand
+mutes the × strings, so strumming C after G must silence G's low E. A strum
+now damps the chord's muted strings, and tapping a muted string on the pad
+stops it ringing.
+
+**Measured in real Web Audio.** Rendering the actual GuitarAudio graph into an
+OfflineAudioContext in Chromium (48 kHz):
+
+| Check | Result |
+| --- | --- |
+| Damp a ringing low E after 0.5 s: level 0.7–1.2 s vs. left ringing | −30 dB (only reverb tail left) |
+| Re-pluck low E with A2 on the same string vs. on another string: E2 component 0.7–1.2 s | −28 dB |
+| Largest sample-to-sample step at the choke vs. during normal ringing | 0.063 vs. 0.102 (no click) |
+
+`GuitarAudio.init()` accepts an OfflineAudioContext for this.
