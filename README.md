@@ -16,8 +16,10 @@ yourself.
   chord; strings the chord does not use stay silent (×).
 - **Capo 0–7** – the shape stays the same; chord names, pitches and the note
   shown under each string move up.
-- **Fingering chart** – **Chart** opens a 6-string × 5-fret diagram of the selected
-  chord with open (○) and muted (×) strings and finger numbers.
+- **Neck** – a fretboard beside the chords shows the selected chord as you
+  hold it: finger positions with finger numbers, open (○) and muted (×)
+  strings. It is drawn from CC0 photo textures (see [ASSETS.md](ASSETS.md)).
+- **Strings vibrate** in the strumming area when they are plucked or strummed.
 - **Mute**, keyboard play (Enter/Space on a chord), and a build stamp in the
   bottom-right corner so you can tell which version is loaded.
 
@@ -42,9 +44,11 @@ Every push to `main` runs the tests, builds, and deploys to GitHub Pages.
 | `src/chords.ts` | Tuning, chord shapes, capo and note-name maths |
 | `src/strum.ts` | String-pad touch geometry: zones, edge handling, hysteresis, swept strings |
 | `src/pluck.ts` | Plucked-string rendering with exact tuning (pure, testable) |
+| `src/geometry.ts` | Where the neck, dots and pad strings are drawn (pure, shared with the tests) |
+| `src/art.ts` | Canvas drawing of the neck and strumming area from textures |
 | `src/audio.ts` | Web Audio graph, voice cache, audio unlock |
-| `src/main.ts` | UI, hold-to-strum, string pad, chart |
-| `test/` | Chord correctness, finger paths, measured pitch of every playable note |
+| `src/main.ts` | UI, hold-to-strum, string pad |
+| `test/` | Chord correctness, finger paths, measured pitch of every playable note, drawing geometry |
 
 See [FINDINGS.md](FINDINGS.md) for what was learned along the way and the
 milestone plan.

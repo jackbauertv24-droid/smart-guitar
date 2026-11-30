@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | M1 | Feature parity with the original prototype, rewritten without a framework; review fixes | done |
 | M2 | Installable offline PWA (manifest + service worker) | |
-| M3 | Real instrument look: canvas neck with CC0 photo textures | |
+| M3 | Real instrument look: canvas neck with CC0 photo textures | done |
 | M4 | Re-plucking a string stops its previous note | |
 | M5 | Strum velocity and spread from swipe speed | |
 | M6 | Palm mute | |
@@ -41,3 +41,24 @@ delay; `test/pluck.test.ts` measures the rendered pitch of every reachable note
 1 px wobble. Zone changes now need the finger 6 px past the boundary.
 
 **D chord fingering** was 2-4-1 in the prototype; it is now the standard 1-3-2.
+
+## Learned in M3
+
+**English only.** All text, labels and docs are English (separate commit
+before M3).
+
+**Layout.** The pop-up fingering chart is gone: a textured neck sits beside
+the chord buttons and always shows the selected chord, so the fingering is
+visible while holding. The strumming area is a textured top with strings that
+visibly vibrate (decaying wobble, about 0.9 s).
+
+**One geometry module for drawing and touch.** `src/geometry.ts` is used by
+both the renderer and the tests, which check that every drawn pad string lies
+inside the touch zone that plays it, and that every chord's finger dots land
+between the correct fret wires at several canvas sizes. Fret wires use real
+guitar spacing (each fret 2^(-1/12) of the previous).
+
+**Art rule.** Wood, frets, nut and strings are only ever photo textures
+(CC0, credited in ASSETS.md); flat or gradient fills are used only for UI
+marks. Missing art (inlays, capo, soundhole, wound-string detail) is listed in
+ASSETS.md under "Wanted" instead of being faked.
