@@ -54,7 +54,7 @@ describe('capo', () => {
     const Am = CHORDS.find((c) => c.id === 'Am')!
     expect(chordName(C, 2)).toBe('D')
     expect(chordName(Am, 3)).toBe('Cm')
-    expect(chordLongName(Am, 3)).toBe('C 小三和弦')
+    expect(chordLongName(Am, 3)).toBe('C minor')
     expect(chordName(C, 0)).toBe('C')
   })
 

@@ -1,4 +1,4 @@
-# 智能吉他 · Smart Guitar
+# Smart Guitar
 
 A six-string guitar for the phone, held upright. Hold a chord button to strum
 it on a steady beat; swipe or tap the strings at the bottom to play them
@@ -16,7 +16,7 @@ yourself.
   chord; strings the chord does not use stay silent (×).
 - **Capo 0–7** – the shape stays the same; chord names, pitches and the note
   shown under each string move up.
-- **Fingering chart** – 指法 opens a 6-string × 5-fret diagram of the selected
+- **Fingering chart** – **Chart** opens a 6-string × 5-fret diagram of the selected
   chord with open (○) and muted (×) strings and finger numbers.
 - **Mute**, keyboard play (Enter/Space on a chord), and a build stamp in the
   bottom-right corner so you can tell which version is loaded.

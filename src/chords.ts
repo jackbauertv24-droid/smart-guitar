@@ -88,7 +88,7 @@ export function chordName(c: Chord, capo = 0): string {
 }
 
 export function chordLongName(c: Chord, capo = 0): string {
-  return `${noteName(c.root + capo)} ${c.minor ? '小' : '大'}三和弦`
+  return `${noteName(c.root + capo)} ${c.minor ? 'minor' : 'major'}`
 }
 
 /** Compact tab such as "x32010". */

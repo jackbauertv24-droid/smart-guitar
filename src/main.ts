@@ -75,12 +75,12 @@ app.append(
   el(
     'header',
     { class: 'topbar' },
-    el('div', { class: 'brand' }, el('strong', {}, '智能吉他'), el('span', {}, '标准调音 · E A D G B E')),
+    el('div', { class: 'brand' }, el('strong', {}, 'Smart Guitar'), el('span', {}, 'Standard tuning · E A D G B E')),
     el(
       'div',
       { class: 'topbar-actions' },
-      el('button', { type: 'button', class: 'pill', id: 'chart-toggle', 'aria-expanded': 'false' }, '指法'),
-      el('button', { type: 'button', class: 'icon-btn', id: 'mute', 'aria-pressed': 'false', 'aria-label': '静音' }),
+      el('button', { type: 'button', class: 'pill', id: 'chart-toggle', 'aria-expanded': 'false' }, 'Chart'),
+      el('button', { type: 'button', class: 'icon-btn', id: 'mute', 'aria-pressed': 'false', 'aria-label': 'Mute' }),
     ),
   ),
   el(
@@ -94,18 +94,18 @@ app.append(
     ),
     el(
       'div',
-      { class: 'capo', role: 'group', 'aria-label': '变调夹' },
-      el('button', { type: 'button', id: 'capo-down', 'aria-label': '降低变调夹' }, '−'),
+      { class: 'capo', role: 'group', 'aria-label': 'Capo' },
+      el('button', { type: 'button', id: 'capo-down', 'aria-label': 'Capo down' }, '−'),
       el('div', { class: 'capo-value' }, el('small', {}, 'CAPO'), el('span', { id: 'capo' })),
-      el('button', { type: 'button', id: 'capo-up', 'aria-label': '升高变调夹' }, '+'),
+      el('button', { type: 'button', id: 'capo-up', 'aria-label': 'Capo up' }, '+'),
     ),
   ),
-  el('section', { class: 'chords', id: 'chords', 'aria-label': '和弦，按住即扫弦' }),
+  el('section', { class: 'chords', id: 'chords', 'aria-label': 'Chords: hold to strum' }),
   el(
     'section',
     { class: 'pad-wrap' },
-    el('div', { class: 'pad-head' }, el('span', {}, '拨弦区'), el('span', {}, '点按或横向扫弦')),
-    el('div', { class: 'pad', id: 'pad', role: 'group', 'aria-label': '六根琴弦，点按或左右滑动扫弦' }),
+    el('div', { class: 'pad-head' }, el('span', {}, 'Strings'), el('span', {}, 'Tap or swipe across')),
+    el('div', { class: 'pad', id: 'pad', role: 'group', 'aria-label': 'Six strings: tap one or swipe across them' }),
   ),
   el('footer', { class: 'build' }, __BUILD__),
 )
@@ -149,7 +149,7 @@ const chartOverlay = el(
       'div',
       { class: 'sheet-head' },
       el('div', {}, el('p', { id: 'chart-sub' }), el('h2', { id: 'chart-title' })),
-      el('button', { type: 'button', class: 'icon-btn', id: 'chart-close', 'aria-label': '关闭指法' }, '×'),
+      el('button', { type: 'button', class: 'icon-btn', id: 'chart-close', 'aria-label': 'Close chart' }, '×'),
     ),
     el('div', { class: 'diagram', id: 'diagram' }),
   ),
@@ -160,8 +160,8 @@ app.append(chartOverlay)
 const startOverlay = el(
   'button',
   { type: 'button', class: 'start', id: 'start', hidden: '' },
-  el('strong', {}, '轻触开始'),
-  el('span', {}, '浏览器需要一次点按才能发声'),
+  el('strong', {}, 'Tap to start'),
+  el('span', {}, 'Your browser needs one tap before it can play sound'),
 )
 app.append(startOverlay)
 
@@ -174,10 +174,10 @@ function render(): void {
   $('#chord-name').textContent = chordName(c, capo)
   $('#chord-long').textContent = chordLongName(c, capo)
   $('#hint').textContent = holding()
-    ? '自动扫弦中 · 松开即停'
+    ? 'Strumming · release to stop'
     : capo > 0
-      ? `Capo ${capo} · 按 ${c.id} 指法`
-      : '按住和弦自动扫弦，或在下方拨弦'
+      ? `Capo ${capo} · playing the ${c.id} shape`
+      : 'Hold a chord to strum, or play the strings below'
   $('#capo').textContent = String(capo)
   ;($('#capo-down') as HTMLButtonElement).disabled = capo === 0
   ;($('#capo-up') as HTMLButtonElement).disabled = capo === MAX_CAPO
@@ -189,7 +189,7 @@ function render(): void {
     btn.classList.toggle('active', active)
     btn.setAttribute('aria-pressed', String(active))
     $('.chord-name', btn).textContent = chordName(shape, capo)
-    btn.setAttribute('aria-label', `${chordLongName(shape, capo)}，按住扫弦`)
+    btn.setAttribute('aria-label', `${chordLongName(shape, capo)}, hold to strum`)
   }
 
   pad.querySelectorAll<HTMLElement>('.string').forEach((node, s) => {
@@ -202,7 +202,7 @@ function render(): void {
   const muteBtn = $<HTMLButtonElement>('#mute')
   muteBtn.innerHTML = audio.isMuted ? ICON_MUTED : ICON_SOUND
   muteBtn.setAttribute('aria-pressed', String(audio.isMuted))
-  muteBtn.setAttribute('aria-label', audio.isMuted ? '打开声音' : '静音')
+  muteBtn.setAttribute('aria-label', audio.isMuted ? 'Unmute' : 'Mute')
 
   const toggle = $<HTMLButtonElement>('#chart-toggle')
   toggle.classList.toggle('on', state.chartOpen)
@@ -215,7 +215,7 @@ function renderChart(): void {
   const c = currentChord()
   $('#chart-title').textContent = chordLongName(c, state.capo)
   $('#chart-sub').textContent =
-    state.capo > 0 ? `Capo ${state.capo} · 按 ${c.id} 指法 · ${tabText(c)}` : `指法 · ${tabText(c)}`
+    state.capo > 0 ? `Capo ${state.capo} · ${c.id} shape · ${tabText(c)}` : `Fingering · ${tabText(c)}`
 
   const diagram = $<HTMLElement>('#diagram')
   diagram.replaceChildren()
@@ -410,8 +410,8 @@ if (audio.init()) {
 } else {
   startOverlay.hidden = false
   startOverlay.disabled = true
-  $('strong', startOverlay).textContent = '此浏览器不支持网页音频'
-  $('span', startOverlay).textContent = '请使用最新版 Chrome、Safari 或 Edge'
+  $('strong', startOverlay).textContent = 'This browser cannot play Web Audio'
+  $('span', startOverlay).textContent = 'Please use a current version of Chrome, Safari or Edge'
 }
 
 render()
