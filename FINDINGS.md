@@ -8,7 +8,7 @@
 | M2 | Installable offline PWA (manifest + service worker) | |
 | M3 | Real instrument look: canvas neck with CC0 photo textures | done |
 | M4 | Re-plucking a string stops its previous note | done |
-| M5 | Strum velocity and spread from swipe speed | |
+| M5 | Strum velocity and spread from swipe speed (switchable) | done |
 | M6 | Palm mute | |
 | M7 | Strum patterns and tempo on the audio clock (configurable, auto strum can be switched off) | done |
 | M8 | More chords (7ths, sus), left-handed mode | |
@@ -127,3 +127,43 @@ pattern at 375 px.
 **Test harness note.** Counting `AudioBufferSourceNode.start()` calls
 over-counts once strums are booked ahead; the smoke check now counts only
 notes not cancelled before they start.
+
+## Learned in M5
+
+**Speed in pad widths per second.** Finger speed is smoothed from the
+pointer events' own timestamps and divided by the pad width, so a swipe feels
+the same on any screen. Strength rises with log speed from 0.3 (0.5 widths/s,
+about 2 s across) to 1.0 (8 widths/s); strings crossed within one input frame
+are spaced by the time the finger takes to cross a string zone (4–40 ms).
+Upstrokes are 10% lighter.
+
+**Soft is darker, not just quieter.** A per-voice low-pass follows velocity
+down to 1.5 kHz at the softest. It only applies below 0.54 — the softest note
+an auto strum makes — so taps and auto strums go through exactly the old path.
+Rendered offline: soft vs hard pluck −10.9 dB, spectral centroid 1540 Hz vs
+3970 Hz; a G strum renders the same as in M4 (largest sample difference
+3.5e-6, float noise).
+
+**Measured in the UI with real event timestamps** (Chromium touch emulation,
+CDP `timestamp` set per event):
+
+| Swipe across the pad | Level | Low-pass |
+| --- | --- | --- |
+| 2 s | 0.165 | 1.5 kHz |
+| 600 ms | 0.329 | off |
+| 250 ms | 0.451 (= a tap) | off |
+| 120 / 60 ms | 0.55 (max) | off |
+
+With dynamics off every pluck is 0.451, fully bright, as before.
+
+**Harness limits found on the way.** CDP touch events take ~25 ms each to
+deliver, so without explicit timestamps a "60 ms flick" really took ~650 ms;
+and string gaps inside a flick cannot be measured this way (they follow the
+harness's delivery rate). After a very fast synthetic swipe the first button
+tap loses its click (any button, including ones unchanged since M1) — a
+Chromium gesture-emulation effect; slow swipes do not trigger it. Worth
+checking on a real phone.
+
+**Settings sheet.** A ⚙ button opens Settings (Escape, × or the backdrop
+close it): Auto strum and Swipe dynamics, both remembered. Settings saved by
+an older version keep their values and get defaults for new options.

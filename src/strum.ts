@@ -63,3 +63,41 @@ export function crossedStrings(from: number, to: number, count: number): number[
   }
   return out
 }
+
+/*
+ * Swipe dynamics: how fast a finger crosses the pad sets how hard the strings
+ * are plucked and how tightly they follow each other. Speed is measured in pad
+ * widths per second, so it feels the same on any screen size.
+ */
+
+/** A deliberate, slow swipe (~2 s across the pad). */
+export const SLOW_SWIPE = 0.5
+/** A quick flick (~1/8 s across the pad). */
+export const FAST_SWIPE = 8
+export const MIN_STRENGTH = 0.3
+export const MAX_STRENGTH = 1
+/** Strength of a plain tap (no swipe), and of every pluck when dynamics are off. */
+export const TAP_STRENGTH = 0.82
+
+/** Pluck strength for a swipe speed, rising with log speed from SLOW_SWIPE to FAST_SWIPE. */
+export function swipeStrength(widthsPerSecond: number): number {
+  if (!(widthsPerSecond > 0)) return MIN_STRENGTH
+  const t = Math.log(widthsPerSecond / SLOW_SWIPE) / Math.log(FAST_SWIPE / SLOW_SWIPE)
+  return MIN_STRENGTH + (MAX_STRENGTH - MIN_STRENGTH) * Math.min(1, Math.max(0, t))
+}
+
+/**
+ * Gap between strings crossed in one input sample: the time the finger takes
+ * to cross one string zone at this speed, kept between 4 and 40 ms.
+ */
+export function sweepSpread(widthsPerSecond: number, count: number): number {
+  if (!(widthsPerSecond > 0)) return 0.04
+  return Math.min(0.04, Math.max(0.004, 1 / (widthsPerSecond * count)))
+}
+
+/** Smoothed finger speed: blends the newest measurement into the running estimate. */
+export function smoothSpeed(previous: number, dxPx: number, dtMs: number, widthPx: number): number {
+  if (!(dtMs > 0) || !(widthPx > 0)) return previous
+  const instant = Math.abs(dxPx) / widthPx / (dtMs / 1000)
+  return previous > 0 ? previous * 0.5 + instant * 0.5 : instant
+}

@@ -12,7 +12,7 @@ yourself.
   it in a rhythm; releasing stops at once. With two fingers on two chords,
   lifting the newer one hands the strum back to the one still held, without
   losing the beat.
-- **Rhythm controls** (remembered on the device):
+- **Rhythm controls** (remembered on the device; auto strum is also in Settings):
   - **Auto strum** on/off. Off: holding a chord only frets it (the neck shows
     the shape) and you play the strings yourself.
   - **Pattern** – Classic ↓·↑·↓·↑·, Downs, Eighths, Folk, Rock, Ballad,
@@ -29,6 +29,9 @@ yourself.
   hold it: finger positions with finger numbers, open (○) and muted (×)
   strings. It is drawn from CC0 photo textures (see [ASSETS.md](ASSETS.md)).
 - **Strings vibrate** in the strumming area when they are plucked or strummed.
+- **Swipe dynamics** – how fast you swipe sets how loud and bright the strings
+  are and how tightly they follow each other: a slow swipe is soft and dark, a
+  quick flick is loud and bright. Can be switched off in Settings (⚙).
 - **One note per string**, like a real guitar: plucking a string again cuts
   off what it was still ringing, and strings a chord mutes (×) are damped when
   you strum or touch them, so changing chords never leaves stray notes.

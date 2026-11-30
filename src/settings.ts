@@ -7,12 +7,15 @@ export interface Settings {
   autoStrum: boolean
   patternId: string
   bpm: number
+  /** Swipe speed sets loudness, brightness and string spread. Off: every pluck is the same. */
+  swipeDynamics: boolean
 }
 
 export const DEFAULT_SETTINGS: Settings = {
   autoStrum: true,
   patternId: PATTERNS[0].id,
   bpm: TEMPO_DEFAULT,
+  swipeDynamics: true,
 }
 
 const KEY = 'smart-guitar.settings.v1'
@@ -33,6 +36,7 @@ export function parseSettings(raw: string | null): Settings {
         ? o.patternId
         : DEFAULT_SETTINGS.patternId,
     bpm: typeof o.bpm === 'number' && Number.isFinite(o.bpm) ? clampTempo(o.bpm) : DEFAULT_SETTINGS.bpm,
+    swipeDynamics: typeof o.swipeDynamics === 'boolean' ? o.swipeDynamics : DEFAULT_SETTINGS.swipeDynamics,
   }
 }
 

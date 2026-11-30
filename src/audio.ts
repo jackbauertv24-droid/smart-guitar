@@ -8,7 +8,7 @@
  */
 
 import { PLUCK_SECONDS, midiToFrequency, renderPluck } from './pluck'
-import { CHOKE_TAIL, CHOKE_TAU, type VoiceTimes, chokePlan } from './voices'
+import { BRIGHT_CUTOFF, CHOKE_TAIL, CHOKE_TAU, type VoiceTimes, chokePlan, voiceTone } from './voices'
 
 const MAX_CACHED = 48
 
@@ -204,13 +204,26 @@ export class GuitarAudio {
     source.buffer = buffer
     source.playbackRate.value = rate
     const gain = ctx.createGain()
-    const level = Math.min(1, velocity * 0.55)
+    const tone = voiceTone(velocity)
+    const level = tone.level
     gain.gain.value = level
-    source.connect(gain).connect(this.input)
+    // Soft plucks pass through a low-pass (darker); full-strength ones skip it, unchanged.
+    let filter: BiquadFilterNode | null = null
+    if (tone.cutoff < BRIGHT_CUTOFF) {
+      filter = ctx.createBiquadFilter()
+      filter.type = 'lowpass'
+      filter.frequency.value = tone.cutoff
+      filter.Q.value = 0.5
+      source.connect(filter).connect(gain)
+    } else {
+      source.connect(gain)
+    }
+    gain.connect(this.input)
     const stop = when + PLUCK_SECONDS / rate + 0.05
     const voice: Voice = { source, gain, level, start: when, stop }
     source.onended = () => {
       source.disconnect()
+      filter?.disconnect()
       gain.disconnect()
       if (this.voices[string] === voice) this.voices[string] = null
     }

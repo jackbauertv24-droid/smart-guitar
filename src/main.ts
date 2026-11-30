@@ -27,7 +27,15 @@ import {
   tapTempo,
 } from './rhythm'
 import { loadSettings, saveSettings } from './settings'
-import { crossedStrings, zoneAt, zoneWithHysteresis } from './strum'
+import {
+  TAP_STRENGTH,
+  crossedStrings,
+  smoothSpeed,
+  sweepSpread,
+  swipeStrength,
+  zoneAt,
+  zoneWithHysteresis,
+} from './strum'
 
 declare const __BUILD__: string
 
@@ -42,6 +50,7 @@ const ZONE_MARGIN_PX = 6
 
 const SPEAKER = '<path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor" stroke="none"/>'
 const ICON_SOUND = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">${SPEAKER}<path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/></svg>`
+const ICON_GEAR = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/></svg>`
 const ICON_MUTED = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">${SPEAKER}<path d="M16 9l5 6M21 9l-5 6"/></svg>`
 
 // ---------------------------------------------------------------- state
@@ -95,7 +104,12 @@ app.append(
     'header',
     { class: 'topbar' },
     el('div', { class: 'brand' }, el('strong', {}, 'Smart Guitar'), el('span', {}, 'Standard tuning · E A D G B E')),
-    el('button', { type: 'button', class: 'icon-btn', id: 'mute', 'aria-pressed': 'false', 'aria-label': 'Mute' }),
+    el(
+      'div',
+      { class: 'topbar-actions' },
+      el('button', { type: 'button', class: 'icon-btn', id: 'settings-btn', 'aria-label': 'Settings', 'aria-haspopup': 'dialog' }),
+      el('button', { type: 'button', class: 'icon-btn', id: 'mute', 'aria-pressed': 'false', 'aria-label': 'Mute' }),
+    ),
   ),
   el(
     'section',
@@ -197,6 +211,38 @@ const startOverlay = el(
 )
 app.append(startOverlay)
 
+/** A labelled on/off switch row for the settings sheet. */
+function settingRow(id: string, title: string, detail: string): HTMLElement {
+  return el(
+    'div',
+    { class: 'setting' },
+    el('div', { class: 'setting-text' }, el('strong', { id: `${id}-title` }, title), el('span', {}, detail)),
+    el(
+      'button',
+      { type: 'button', class: 'switch bare', id, role: 'switch', 'aria-checked': 'false', 'aria-labelledby': `${id}-title` },
+      el('span', { class: 'switch-track' }, el('span', { class: 'switch-thumb' })),
+    ),
+  )
+}
+
+const settingsOverlay = el(
+  'div',
+  { class: 'overlay', id: 'settings', hidden: '' },
+  el(
+    'div',
+    { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'settings-title' },
+    el(
+      'div',
+      { class: 'sheet-head' },
+      el('h2', { id: 'settings-title' }, 'Settings'),
+      el('button', { type: 'button', class: 'icon-btn', id: 'settings-close', 'aria-label': 'Close settings' }, '×'),
+    ),
+    settingRow('set-auto', 'Auto strum', 'Holding a chord strums it in the chosen pattern. Off: holding only frets the chord.'),
+    settingRow('set-dynamics', 'Swipe dynamics', 'Faster swipes play louder, brighter and tighter. Off: every pluck is the same.'),
+  ),
+)
+app.append(settingsOverlay)
+
 // ---------------------------------------------------------------- render
 
 function render(): void {
@@ -247,6 +293,16 @@ function render(): void {
     node.textContent = midi === null ? '×' : midiToNote(midi)
     node.classList.toggle('muted', midi === null)
   })
+
+  for (const [id, on] of [
+    ['#set-auto', settings.autoStrum],
+    ['#set-dynamics', settings.swipeDynamics],
+  ] as const) {
+    const sw = $<HTMLButtonElement>(id)
+    sw.setAttribute('aria-checked', String(on))
+    sw.classList.toggle('on', on)
+  }
+  $('#settings-btn').innerHTML = ICON_GEAR
 
   const muteBtn = $<HTMLButtonElement>('#mute')
   muteBtn.innerHTML = audio.isMuted ? ICON_MUTED : ICON_SOUND
@@ -468,9 +524,16 @@ document.addEventListener('visibilitychange', () => {
 
 // ---------------------------------------------------------------- string pad
 
-const padFingers = new Map<number, number>()
+/** Each finger on the pad: its string zone, last position/time and smoothed speed (pad widths/s). */
+interface PadFinger {
+  zone: number
+  x: number
+  t: number
+  speed: number
+}
+const padFingers = new Map<number, PadFinger>()
 
-function pluckString(s: number, delay = 0): void {
+function pluckString(s: number, delay = 0, strength = TAP_STRENGTH): void {
   const midi = stringMidi(currentChord(), s, state.capo)
   if (midi === null) {
     // A string the chord mutes: touching it just stops it ringing.
@@ -479,8 +542,8 @@ function pluckString(s: number, delay = 0): void {
     requestPadFrame()
     return
   }
-  vibrate(s, 0.9, delay)
-  audio.pluck(s, midi, 0.82, delay)
+  vibrate(s, Math.min(1, strength * 1.1), delay)
+  audio.pluck(s, midi, strength, delay)
 }
 
 padCanvas.addEventListener('pointerdown', (event) => {
@@ -489,27 +552,35 @@ padCanvas.addEventListener('pointerdown', (event) => {
   const zone = zoneAt(event.clientX, rect.left, rect.width, STRING_COUNT)
   if (zone < 0 || zone >= STRING_COUNT) return
   padCanvas.setPointerCapture(event.pointerId)
-  padFingers.set(event.pointerId, zone)
+  padFingers.set(event.pointerId, { zone, x: event.clientX, t: event.timeStamp, speed: 0 })
   pluckString(zone)
 })
 
 padCanvas.addEventListener('pointermove', (event) => {
-  const current = padFingers.get(event.pointerId)
-  if (current === undefined) return
+  const finger = padFingers.get(event.pointerId)
+  if (!finger) return
   const rect = padCanvas.getBoundingClientRect()
   // Coalesced events keep fast swipes from skipping over a string.
   const samples = event.getCoalescedEvents?.() ?? []
-  let zone = current
-  let order = 0
+  let delay = 0
   for (const e of samples.length > 0 ? samples : [event]) {
-    const next = zoneWithHysteresis(e.clientX, rect.left, rect.width, STRING_COUNT, zone, ZONE_MARGIN_PX)
-    for (const s of crossedStrings(zone, next, STRING_COUNT)) {
-      pluckString(s, order * SWEEP_SPREAD_S)
-      order += 1
+    finger.speed = smoothSpeed(finger.speed, e.clientX - finger.x, e.timeStamp - finger.t, rect.width)
+    finger.x = e.clientX
+    finger.t = e.timeStamp
+    const next = zoneWithHysteresis(e.clientX, rect.left, rect.width, STRING_COUNT, finger.zone, ZONE_MARGIN_PX)
+    const crossed = crossedStrings(finger.zone, next, STRING_COUNT)
+    if (crossed.length > 0) {
+      // Moving right (low E towards high E) is a downstroke; upstrokes are a touch lighter.
+      const down = next > finger.zone
+      const strength = settings.swipeDynamics ? swipeStrength(finger.speed) * (down ? 1 : 0.9) : TAP_STRENGTH
+      const spread = settings.swipeDynamics ? sweepSpread(finger.speed, STRING_COUNT) : SWEEP_SPREAD_S
+      for (const s of crossed) {
+        pluckString(s, delay, strength)
+        delay += spread
+      }
     }
-    zone = next
+    finger.zone = next
   }
-  padFingers.set(event.pointerId, zone)
 })
 
 for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) {
@@ -530,13 +601,35 @@ $('#capo-up').addEventListener('click', () => {
   render()
 })
 
-$('#auto').addEventListener('click', () => {
-  settings.autoStrum = !settings.autoStrum
+function setAutoStrum(on: boolean): void {
+  settings.autoStrum = on
   saveSettings(settings)
   if (!settings.autoStrum) stopStrumming()
   else if (holding()) startStrumming()
   render()
+}
+
+function setSettingsOpen(open: boolean): void {
+  settingsOverlay.hidden = !open
+  if (open) $<HTMLButtonElement>('#settings-close').focus()
+  else $<HTMLButtonElement>('#settings-btn').focus()
+}
+$('#settings-btn').addEventListener('click', () => setSettingsOpen(true))
+$('#settings-close').addEventListener('click', () => setSettingsOpen(false))
+settingsOverlay.addEventListener('click', (event) => {
+  if (event.target === settingsOverlay) setSettingsOpen(false)
 })
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && !settingsOverlay.hidden) setSettingsOpen(false)
+})
+$('#set-auto').addEventListener('click', () => setAutoStrum(!settings.autoStrum))
+$('#set-dynamics').addEventListener('click', () => {
+  settings.swipeDynamics = !settings.swipeDynamics
+  saveSettings(settings)
+  render()
+})
+
+$('#auto').addEventListener('click', () => setAutoStrum(!settings.autoStrum))
 $<HTMLSelectElement>('#pattern').addEventListener('change', (event) => {
   settings.patternId = patternById((event.target as HTMLSelectElement).value).id
   saveSettings(settings)
